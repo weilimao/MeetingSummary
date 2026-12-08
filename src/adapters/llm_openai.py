@@ -1,0 +1,108 @@
+"""OpenAI-format Chat Completions adapter supporting standard & compatible gateways."""
+
+from __future__ import annotations
+
+import json
+import logging
+from typing import AsyncIterator, Optional
+import httpx
+
+from src.shared.config import LLMProfileConfig
+
+logger = logging.getLogger(__name__)
+
+
+def _normalize_openai_endpoint(base_url: str) -> str:
+    cleaned = base_url.rstrip("/")
+    if cleaned.endswith("/chat/completions"):
+        return cleaned
+    if cleaned.endswith("/v1"):
+        return f"{cleaned}/chat/completions"
+    return f"{cleaned}/v1/chat/completions"
+
+
+class OpenAILLMProvider:
+    """Async adapter for OpenAI-compatible /v1/chat/completions endpoints."""
+
+    def __init__(
+        self,
+        profile: LLMProfileConfig,
+        timeout_seconds: float = 120.0,
+        transport: Optional[httpx.AsyncBaseTransport] = None,
+    ) -> None:
+        self._profile = profile
+        self._timeout = timeout_seconds
+        self._transport = transport
+
+    @property
+    def provider_name(self) -> str:
+        return "openai"
+
+    @property
+    def model_name(self) -> str:
+        return self._profile.model
+
+    def _headers(self) -> dict[str, str]:
+        api_key = self._profile.api_key.strip()
+        if not api_key:
+            raise ValueError("OpenAI API key is empty. Please configure api_key first.")
+        return {
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+        }
+
+    def _build_payload(self, system_prompt: str, user_prompt: str, stream: bool) -> dict:
+        return {
+            "model": self._profile.model,
+            "temperature": self._profile.temperature,
+            "max_tokens": self._profile.max_tokens,
+            "stream": stream,
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+        }
+
+    async def complete(self, system_prompt: str, user_prompt: str) -> str:
+        """Execute a non-streaming chat completion request."""
+        url = _normalize_openai_endpoint(self._profile.base_url)
+        payload = self._build_payload(system_prompt, user_prompt, stream=False)
+
+        async with httpx.AsyncClient(timeout=self._timeout, transport=self._transport) as client:
+            resp = await client.post(url, headers=self._headers(), json=payload)
+            resp.raise_for_status()
+            data = resp.json()
+
+        choices = data.get("choices") or []
+        if not choices:
+            raise RuntimeError(f"OpenAI response contained no choices: {data}")
+        message = choices[0].get("message") or {}
+        return str(message.get("content", "")).strip()
+
+    async def stream_complete(self, system_prompt: str, user_prompt: str) -> AsyncIterator[str]:
+        """Yield incremental text deltas from an OpenAI SSE chat completion stream."""
+        url = _normalize_openai_endpoint(self._profile.base_url)
+        payload = self._build_payload(system_prompt, user_prompt, stream=True)
+
+        async with httpx.AsyncClient(timeout=self._timeout, transport=self._transport) as client:
+            async with client.stream("POST", url, headers=self._headers(), json=payload) as resp:
+                resp.raise_for_status()
+                async for line in resp.aiter_lines():
+                    trimmed = line.strip()
+                    if not trimmed or not trimmed.startswith("data:"):
+                        continue
+                    data_str = trimmed[5:].strip()
+                    if data_str == "[DONE]":
+                        break
+                    try:
+                        chunk = json.loads(data_str)
+                    except json.JSONDecodeError:
+                        logger.warning("Skipping malformed OpenAI SSE line: %s", trimmed)
+                        continue
+                    choices = chunk.get("choices") or []
+                    if not choices:
+                        continue
+                    delta = choices[0].get("delta") or {}
+                    text = delta.get("content")
+                    if text:
+                        yield str(text)

@@ -1,0 +1,327 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>腾讯会议 AI 纪要助手</title>
+  <meta name="color-scheme" content="light dark" />
+  <link rel="stylesheet" href="/static/styles.css?v=20261208_1" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand-row">
+        <div class="brand">
+          <span class="brand-logo" aria-hidden="true"></span>
+          <span class="brand-title">AI 会议笔记</span>
+          <span class="status-pill">
+            <span class="status-dot" id="statusDot"></span>
+            <span class="status-badge" id="statusText">未开始</span>
+          </span>
+        </div>
+        <div class="top-actions">
+          <button id="previewArchiveBtn" class="btn btn-ghost" disabled>预览全文</button>
+          <button id="exportBtn" class="btn btn-ghost" disabled>导出 MD</button>
+        </div>
+      </div>
+      <div class="control-row">
+        <input id="meetingTitleInput" class="input" type="text" value="腾讯会议纪要" placeholder="输入会议主题..." />
+        <button id="toggleListenBtn" class="btn btn-primary">开始监听</button>
+      </div>
+      <div class="mode-row">
+        <span class="mode-label">运行模式</span>
+        <div class="mode-switch" id="modeSwitch">
+          <button type="button" class="mode-pill active" data-mode="light_cpu" title="通用无独显模式 (CPU)">通用无独显模式 (CPU)</button>
+          <button type="button" class="mode-pill" data-mode="gpu_large" title="独立显卡大模型模式 (GPU)">独立显卡大模型模式 (GPU)</button>
+        </div>
+      </div>
+      <div class="mode-row">
+        <span class="mode-label">识别语言</span>
+        <select id="asrLanguageSelect" class="input select-compact"></select>
+      </div>
+      <div class="model-alert hidden" id="modelAlertBar">
+        <span id="modelAlertText">检测到本地离线语音模型尚未下载</span>
+        <button id="quickDownloadModelsBtn" class="btn btn-secondary">一键下载模型</button>
+      </div>
+      <div class="audio-monitor hidden" id="audioMonitorBar">
+        <div class="meter-item" title="我方麦克风采集信号">
+          <span class="meter-label" id="micDeviceLabel">麦克风</span>
+          <div class="meter-track"><div class="meter-fill" id="micMeterFill"></div></div>
+        </div>
+        <div class="meter-item" title="系统扬声器（远端参会人）采集信号">
+          <span class="meter-label" id="loopbackDeviceLabel">远端声音</span>
+          <div class="meter-track"><div class="meter-fill" id="loopbackMeterFill"></div></div>
+        </div>
+      </div>
+      <div class="error-alert hidden" id="pipelineErrorBar"></div>
+      <div class="save-alert hidden" id="saveSuccessBar">
+        <span id="saveSuccessText"></span>
+        <div class="save-alert-actions">
+          <button type="button" id="goSummaryDetailBtn" class="btn btn-secondary">总结详情</button>
+          <button type="button" id="goHistoryBtn" class="btn btn-ghost">历史记录</button>
+        </div>
+      </div>
+    </header>
+
+    <nav class="tabs">
+      <button class="tab active" data-tab="transcript">分角色逐字稿</button>
+      <button class="tab" data-tab="summary">AI 纪要 &amp; 追问</button>
+      <button class="tab" data-tab="history">历史记录</button>
+      <button class="tab" data-tab="settings">API &amp; 声纹库</button>
+    </nav>
+
+    <main class="panels">
+      <section id="panel-transcript" class="panel active">
+        <div class="speaker-strip" id="speakerStrip">
+          <span class="hint">开始监听后将自动识别「我」与远端发言人声纹角色</span>
+        </div>
+        <div class="transcript-list" id="transcriptList">
+          <div class="empty-state">点击「开始监听」，即可实时采集腾讯会议声音并按角色转写。</div>
+        </div>
+      </section>
+
+      <section id="panel-summary" class="panel">
+        <div class="summary-toolbar">
+          <button id="incSummaryBtn" class="btn btn-secondary" disabled>生成实时增量纪要</button>
+          <button id="finalSummaryBtn" class="btn btn-primary" disabled>生成完整会议纪要</button>
+          <select id="summaryDetailSelect" class="input select-compact" title="设置分章节纪要的输出篇幅与细节深度">
+            <option value="compact">篇幅：精简概览</option>
+            <option value="standard">篇幅：标准结构化</option>
+            <option value="detailed" selected>篇幅：详尽细节（推荐）</option>
+            <option value="exhaustive">篇幅：深度全量（澄清长会）</option>
+          </select>
+        </div>
+        <div class="summary-subtabs" id="summarySubtabs">
+          <button type="button" class="summary-subtab active" data-summary-kind="final">
+            完整会议纪要 <span class="subtab-badge" id="finalSummaryBadge">未生成</span>
+          </button>
+          <button type="button" class="summary-subtab" data-summary-kind="incremental">
+            实时增量纪要 <span class="subtab-badge" id="incSummaryBadge">未生成</span>
+          </button>
+        </div>
+        <div id="summaryProgress" class="summary-progress hidden"></div>
+        <div class="summary-actions-bar" id="summaryActionsBar">
+          <div class="view-mode-switch" id="summaryViewSwitch">
+            <button type="button" class="view-pill active" data-view-mode="rendered">渲染视图</button>
+            <button type="button" class="view-pill" data-view-mode="raw">Markdown 源码</button>
+          </div>
+          <div class="summary-action-btns">
+            <button type="button" id="copySummaryMdBtn" class="btn btn-ghost btn-xs" disabled>复制 MD</button>
+            <button type="button" id="copySummaryRichBtn" class="btn btn-ghost btn-xs" disabled>复制正文</button>
+            <button type="button" id="exportSummaryBtn" class="btn btn-ghost btn-xs" disabled>导出本纪要</button>
+          </div>
+        </div>
+        <div id="summaryMetaBar" class="summary-meta hidden"></div>
+        <div class="summary-box markdown-body" id="summaryBox">
+          <div class="empty-state">暂无纪要。开会过程中可随时点击上方按钮生成分角色纪要。</div>
+        </div>
+        <div class="qa-box">
+          <div class="qa-answer" id="qaAnswer"></div>
+          <div class="qa-input-row">
+            <input id="qaInput" class="input" type="text" placeholder="向 AI 追问会议内容（例如：各角色的待办是什么？）" />
+            <button id="qaSendBtn" class="btn btn-primary" disabled>提问</button>
+          </div>
+        </div>
+      </section>
+
+      <section id="panel-history" class="panel">
+        <div class="card">
+          <div class="history-header">
+            <div>
+              <h3>已保存会议记录</h3>
+              <p class="hint">结束监听后自动保存至本地数据库与 data/exports 归档目录；点进详情可在总结页通过 Tab 切换增量与完整纪要。</p>
+            </div>
+            <button id="refreshHistoryBtn" class="btn btn-ghost">刷新</button>
+          </div>
+          <div id="historyList" class="list-box"></div>
+        </div>
+      </section>
+
+      <section id="panel-settings" class="panel">
+        <div class="card">
+          <h3>AI 总结接口配置（OpenAI / Anthropic）</h3>
+          <div class="form-grid">
+            <label>配置档位
+              <select id="llmProfileSelect" class="input">
+                <option value="openai_default">OpenAI 兼容格式</option>
+                <option value="anthropic_default">Anthropic 格式 (Claude)</option>
+              </select>
+            </label>
+            <label>协议类型
+              <select id="llmProviderSelect" class="input">
+                <option value="openai">openai (/v1/chat/completions)</option>
+                <option value="anthropic">anthropic (/v1/messages)</option>
+              </select>
+            </label>
+            <label>Base URL
+              <input id="llmBaseUrl" class="input" type="text" placeholder="https://api.openai.com/v1" />
+            </label>
+            <label>模型名称
+              <input id="llmModel" class="input" type="text" placeholder="gpt-4o-mini / claude-3-5-sonnet-latest" />
+            </label>
+            <label>API Key
+              <input id="llmApiKey" class="input" type="password" placeholder="sk-..." />
+              <small class="field-hint">留空则保持原有密钥不变</small>
+            </label>
+            <label>单次最大输出（Max Tokens）
+              <input id="llmMaxTokens" class="input" type="number" min="512" max="32768" step="256" value="4096" list="maxTokensPresets" />
+              <datalist id="maxTokensPresets">
+                <option value="2048"></option>
+                <option value="4096"></option>
+                <option value="8192"></option>
+                <option value="16384"></option>
+              </datalist>
+              <small class="field-hint">范围 512~32768；长会建议 4096~16384</small>
+            </label>
+          </div>
+          <div class="btn-row">
+            <button id="saveLlmBtn" class="btn btn-primary">保存并启用</button>
+            <button id="testLlmBtn" class="btn btn-secondary">测试连通性</button>
+          </div>
+          <p class="feedback" id="llmFeedback"></p>
+        </div>
+
+        <div class="card">
+          <h3>硬件运行模式与离线模型</h3>
+          <div class="mode-cards">
+            <button type="button" class="mode-card active" data-mode="light_cpu">
+              <strong>通用无独显模式 (CPU)</strong>
+              <span>sherpa-onnx SenseVoice + ERes2NetV2 ONNX，无需显卡，任意电脑直接运行</span>
+            </button>
+            <button type="button" class="mode-card" data-mode="gpu_large">
+              <strong>独立显卡大模型模式 (GPU)</strong>
+              <span>FunASR Paraformer-zh + CAM++ CUDA，独显电脑高精度加速</span>
+            </button>
+          </div>
+          <p class="feedback" id="modeStatusText"></p>
+          <label>CPU 功耗与推理线程
+            <select id="cpuPowerSelect" class="input">
+              <option value="1">1 线程 · 低功耗防发热（推荐，散热最友好）</option>
+              <option value="2">2 线程 · 均衡模式</option>
+              <option value="4">4 线程 · 极速并发（CPU 负载较高）</option>
+            </select>
+            <small class="field-hint">降低发热推荐「1 线程低功耗」，几乎零延迟差异</small>
+          </label>
+          <p class="feedback" id="powerFeedback"></p>
+          <div class="btn-row">
+            <button id="downloadModelsBtn" class="btn btn-secondary">检测并下载离线 ONNX 模型</button>
+          </div>
+          <p class="feedback" id="modelsStatusText"></p>
+        </div>
+
+        <div class="card">
+          <h3>语音转文字（ASR）微调</h3>
+          <div class="form-grid">
+            <label>ASR 引擎
+              <select id="asrProviderSelect" class="input">
+                <option value="sherpa_onnx">通用无显卡 ONNX (sherpa-onnx SenseVoice)</option>
+                <option value="funasr">独显大模型 (FunASR Paraformer-zh)</option>
+                <option value="openai">云端 OpenAI 兼容 ASR</option>
+              </select>
+            </label>
+            <label>推理设备
+              <select id="asrDeviceSelect" class="input">
+                <option value="cpu">CPU (通用)</option>
+                <option value="cuda:0">NVIDIA GPU (cuda:0)</option>
+              </select>
+            </label>
+            <label>热词
+              <input id="asrHotwords" class="input" type="text" placeholder="例如：腾讯会议 元宝 声纹识别" />
+              <small class="field-hint">空格分隔，提升专有名词识别准确率</small>
+            </label>
+            <label class="checkbox-row">
+              <input id="enableSpeechGateCheckbox" type="checkbox" checked />
+              <span>拦截系统提示音与非人声噪声（Silero VAD 人声门控）</span>
+            </label>
+          </div>
+          <div class="btn-row">
+            <button id="saveAsrBtn" class="btn btn-secondary">保存 ASR 设置</button>
+          </div>
+          <p class="feedback" id="asrFeedback"></p>
+        </div>
+
+        <div class="card">
+          <h3>已注册团队声纹库</h3>
+          <label class="checkbox-row">
+            <input id="localMultiSpeakerCheckbox" type="checkbox" checked />
+            <span>共用电脑多人声纹区分（本地麦克风也按声音区分发言人）</span>
+          </label>
+          <label class="checkbox-row">
+            <input id="speakerSplitCheckbox" type="checkbox" checked />
+            <span>快衔接/抢话自动切分（防多人连续对话合并为一条）</span>
+          </label>
+          <label>多人区分灵敏度
+            <select id="clusterThresholdSelect" class="input">
+              <option value="0.48">宽松 (0.48，情绪波动大防分裂)</option>
+              <option value="0.54">标准 (0.54，ERes2NetV2 推荐)</option>
+              <option value="0.60">严格 (0.60，防同性别多人混淆)</option>
+            </select>
+            <small class="field-hint">遇到多人被识别成同一人时可调至「严格」</small>
+          </label>
+          <p class="feedback" id="speakerModeFeedback"></p>
+          <div class="form-grid">
+            <label>声纹录入 · 姓名
+              <input id="enrollNameInput" class="input" type="text" placeholder="姓名（如：张三）" />
+              <small class="field-hint">开会前录一段 3 秒本人纯净声音，识别更稳</small>
+            </label>
+            <label>角色/职位
+              <input id="enrollRoleInput" class="input" type="text" placeholder="角色（如：技术负责人）" />
+            </label>
+          </div>
+          <div class="btn-row">
+            <button id="enrollVoiceprintBtn" class="btn btn-secondary">录制 3 秒声纹入库</button>
+          </div>
+          <p class="feedback" id="enrollFeedback"></p>
+          <div id="voiceprintList" class="list-box"></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div class="modal-backdrop hidden" id="renameModal">
+    <div class="modal">
+      <h3>标注发言人姓名与角色</h3>
+      <input type="hidden" id="renameSpeakerId" />
+      <label>姓名 / 称呼
+        <input id="renameDisplayName" class="input" type="text" placeholder="例如：张工" />
+      </label>
+      <label>会议角色
+        <input id="renameRole" class="input" type="text" placeholder="例如：后端负责人 / 产品经理" />
+      </label>
+      <label class="checkbox-row">
+        <input id="renamePersistVp" type="checkbox" checked />
+        <span>保存到本地声纹库（下次开会听到该声音自动认出）</span>
+      </label>
+      <div class="btn-row">
+        <button id="renameCancelBtn" class="btn btn-ghost">取消</button>
+        <button id="renameSaveBtn" class="btn btn-primary">确认更新</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="modal-backdrop hidden" id="mdPreviewModal">
+    <div class="modal modal-wide">
+      <div class="modal-header">
+        <h3 id="mdPreviewTitle">完整 Markdown 预览</h3>
+        <button type="button" id="mdPreviewCloseBtn" class="btn btn-ghost btn-xs">关闭</button>
+      </div>
+      <div class="summary-actions-bar">
+        <div class="view-mode-switch">
+          <button type="button" class="view-pill active" data-preview-view="rendered">渲染视图</button>
+          <button type="button" class="view-pill" data-preview-view="raw">Markdown 源码</button>
+        </div>
+        <div class="summary-action-btns">
+          <button type="button" id="mdPreviewCopyMdBtn" class="btn btn-ghost btn-xs">复制全文 MD</button>
+          <button type="button" id="mdPreviewCopyRichBtn" class="btn btn-ghost btn-xs">复制正文</button>
+          <button type="button" id="mdPreviewExportBtn" class="btn btn-primary btn-xs">下载 .md</button>
+        </div>
+      </div>
+      <div class="md-preview-body markdown-body" id="mdPreviewBody"></div>
+    </div>
+  </div>
+
+  <script src="/static/markdown.js?v=20261207_2"></script>
+  <script src="/static/summary_actions.js?v=20261207_2"></script>
+  <script src="/static/app.js?v=20261207_3"></script>
+</body>
+</html>

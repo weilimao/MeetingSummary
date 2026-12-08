@@ -1,0 +1,83 @@
+:root {
+  --font-sans: "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "JetBrains Mono", "Cascadia Code", Consolas, "Courier New", monospace;
+
+  --brand-primary: #0052d9;
+  --brand-primary-hover: #003cab;
+  --brand-primary-soft: #ecf2fe;
+  --brand-primary-border: #b5c7ff;
+  --brand-primary-text: #003cab;
+
+  --bg-canvas: #f4f6fa;
+  --bg-surface: #ffffff;
+  --bg-subtle: #f8fafd;
+  --bg-muted: #eef2f7;
+
+  --text-primary: #182033;
+  --text-secondary: #4e5969;
+  --text-tertiary: #86909c;
+
+  --border-color: #e2e7f0;
+  --border-strong: #cbd5e1;
+  --divider-color: #eef1f6;
+
+  --bubble-me-bg: #f0f5ff;
+  --bubble-me-border: #c6d7ff;
+  --bubble-remote-bg: #ffffff;
+
+  --success-color: #00a870;
+  --danger-color: #d54941;
+
+  --meter-track: #e5eaf2;
+  --meter-idle: #94a3b8;
+  --meter-voiced: linear-gradient(90deg, #0052d9, #00a870);
+
+  --md-code-bg: #182033;
+  --md-code-header: #232d45;
+  --md-code-border: #2c3855;
+  --md-code-text: #e2e8f0;
+  --md-table-stripe: #fafbfd;
+
+  --shadow-xs: 0 1px 2px rgba(24, 32, 51, 0.04);
+  --shadow-sm: 0 2px 8px rgba(24, 32, 51, 0.06);
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --brand-primary: #4582e6;
+    --brand-primary-hover: #699ef5;
+    --brand-primary-soft: rgba(69, 130, 230, 0.18);
+    --brand-primary-border: rgba(105, 158, 245, 0.42);
+    --brand-primary-text: #8bb8ff;
+
+    --bg-canvas: #0f131a;
+    --bg-surface: #171c26;
+    --bg-subtle: #1d2330;
+    --bg-muted: #242b3a;
+
+    --text-primary: #edf1f7;
+    --text-secondary: #b6c0cf;
+    --text-tertiary: #7e899b;
+
+    --border-color: #293242;
+    --border-strong: #394459;
+    --divider-color: #242c3b;
+
+    --bubble-me-bg: rgba(69, 130, 230, 0.14);
+    --bubble-me-border: rgba(105, 158, 245, 0.36);
+    --bubble-remote-bg: #1d2330;
+
+    --meter-track: #262e3e;
+    --meter-idle: #64748b;
+    --meter-voiced: linear-gradient(90deg, #4582e6, #2ba471);
+
+    --md-code-bg: #0b0e14;
+    --md-code-header: #141923;
+    --md-code-border: #232c3d;
+    --md-code-text: #e2e8f0;
+    --md-table-stripe: rgba(255, 255, 255, 0.025);
+
+    --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.25);
+    --shadow-sm: 0 4px 12px rgba(0, 0, 0, 0.32);
+  }
+}

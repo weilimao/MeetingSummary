@@ -1,0 +1,77 @@
+server:
+  host: "127.0.0.1"
+  port: 8765
+  cors_origins:
+    - "http://127.0.0.1:8765"
+    - "http://localhost:8765"
+
+storage:
+  db_path: "data/meetings.db"
+  export_dir: "data/exports"
+
+audio:
+  target_sample_rate: 16000
+  channels: 1
+  chunk_ms: 200
+  enable_mic: true
+  enable_loopback: true
+  echo_suppression_ratio: 0.85
+  vad_min_speech_ms: 400
+  vad_max_speech_ms: 15000
+  vad_silence_ms: 350
+  vad_energy_threshold: 0.002
+
+asr:
+  provider: "sherpa_onnx" # sherpa_onnx (通用无显卡) | openai | funasr
+  device: "cpu"           # cpu | cuda:0
+  sherpa_model_dir: "models/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-int8-2024-07-17"
+  sherpa_language: "zh_en"     # zh_en(中英混搭), zh, en, ja_en, ja, zh_ja, yue_zh_en, yue, ko, auto
+  sherpa_num_threads: 1
+  enable_speech_gate: true     # Silero VAD 过滤系统提示音与非人声噪声
+  silero_vad_model: "models/silero_vad.onnx"
+  silero_vad_threshold: 0.35
+  funasr_model: "paraformer-zh"
+  funasr_vad_model: "fsmn-vad"
+  funasr_punc_model: "ct-punc"
+  hotwords: ""
+  openai_base_url: "https://api.siliconflow.cn/v1"
+  openai_api_key: ""
+  openai_model: "FunAudioLLM/SenseVoiceSmall"
+
+speaker:
+  enabled: true
+  backend: "sherpa_onnx" # sherpa_onnx (通用无显卡) | funasr
+  device: "cpu"
+  sherpa_speaker_model: "models/3dspeaker_speech_eres2netv2_sv_zh-cn_16k-common.onnx"
+  sherpa_num_threads: 1
+  campp_model: "iic/speech_campplus_sv_zh-cn_16k-common"
+  registry_match_threshold: 0.72
+  cluster_match_threshold: 0.52
+  speaker_change_threshold: 0.45
+  enable_speaker_split: false
+  min_embedding_duration_ms: 350
+  max_embedding_duration_ms: 3500
+  new_speaker_min_duration_ms: 1200
+  local_multi_speaker: true
+  local_user_name: "我"
+  local_user_role: "本地参会人"
+
+llm:
+  active_profile: "openai_default"
+  summary_interval_seconds: 90
+  summary_min_new_turns: 4
+  profiles:
+    openai_default:
+      provider: "openai"
+      base_url: "https://api.openai.com/v1"
+      api_key: ""
+      model: "gpt-4o-mini"
+      temperature: 0.2
+      max_tokens: 2048
+    anthropic_default:
+      provider: "anthropic"
+      base_url: "https://api.anthropic.com"
+      api_key: ""
+      model: "claude-3-5-sonnet-latest"
+      temperature: 0.2
+      max_tokens: 2048

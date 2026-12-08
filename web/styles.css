@@ -1,0 +1,15 @@
+/* ==========================================================================
+   AI 会议笔记 · 样式入口（Design System v2）
+   --------------------------------------------------------------------------
+   本文件仅负责按层级顺序装配样式模块，禁止在此追加具体样式规则。
+   层级：tokens → base → layout → components → overlays → icons → features → markdown
+   ========================================================================== */
+
+@import url("./styles/tokens.css?v=20261208_1");
+@import url("./styles/base.css?v=20261208_1");
+@import url("./styles/layout.css?v=20261208_1");
+@import url("./styles/components.css?v=20261208_1");
+@import url("./styles/overlays.css?v=20261208_1");
+@import url("./styles/icons.css?v=20261208_1");
+@import url("./styles/features.css?v=20261208_1");
+@import url("./styles/markdown.css?v=20261208_1");

@@ -1,0 +1,442 @@
+/* ==========================================================================
+   Components · Button / Field / Segmented / Badge / Alert / Card / Modal / Meter
+   ========================================================================== */
+
+/* ---------- Button ---------- */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: var(--h-md);
+  padding: 0 var(--sp-3);
+  border: 1px solid transparent;
+  border-radius: var(--r-sm);
+  font-size: var(--fs-12);
+  font-weight: var(--fw-semibold);
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  user-select: none;
+  transition:
+    background-color var(--dur-fast) var(--ease-out),
+    border-color var(--dur-fast) var(--ease-out),
+    color var(--dur-fast) var(--ease-out),
+    box-shadow var(--dur-fast) var(--ease-out),
+    transform var(--dur-fast) var(--ease-out);
+}
+
+.btn:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+.btn:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 3px var(--color-focus-ring);
+}
+
+.btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+.btn-primary {
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+  box-shadow: var(--shadow-xs);
+}
+
+.btn-primary:hover:not(:disabled) {
+  background: var(--color-primary-hover);
+  box-shadow: var(--shadow-primary);
+}
+
+.btn-primary:active:not(:disabled) {
+  background: var(--color-primary-active);
+}
+
+.btn-secondary {
+  background: var(--color-primary-soft);
+  border-color: var(--color-primary-border);
+  color: var(--color-primary-text);
+}
+
+.btn-secondary:hover:not(:disabled) {
+  background: var(--color-primary-soft-hover);
+  border-color: var(--color-primary);
+}
+
+.btn-ghost {
+  background: var(--color-surface);
+  border-color: var(--color-border);
+  color: var(--color-text);
+}
+
+.btn-ghost:hover:not(:disabled) {
+  background: var(--color-surface-hover);
+  border-color: var(--color-border-strong);
+}
+
+.btn-danger {
+  background: var(--color-danger);
+  color: var(--color-on-danger);
+}
+
+.btn-danger:hover:not(:disabled) {
+  background: var(--color-danger-hover);
+  box-shadow: var(--shadow-danger);
+}
+
+.btn-danger:active:not(:disabled) {
+  background: var(--color-danger-active);
+}
+
+.btn-xs {
+  height: var(--h-xs);
+  padding: 0 var(--sp-2);
+  font-size: var(--fs-11);
+  gap: var(--sp-1);
+}
+
+.btn-success-flash {
+  background: var(--color-success-soft) !important;
+  color: var(--color-success-text) !important;
+  border-color: var(--color-success-border) !important;
+}
+
+.btn-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--sp-2);
+}
+
+/* ---------- Field ---------- */
+label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: var(--fs-12);
+  font-weight: var(--fw-medium);
+  color: var(--color-text-secondary);
+}
+
+.field-hint {
+  font-size: var(--fs-11);
+  font-weight: var(--fw-regular);
+  line-height: var(--lh-normal);
+  color: var(--color-text-tertiary);
+}
+
+.checkbox-row {
+  flex-direction: row;
+  align-items: flex-start;
+  gap: var(--sp-2);
+  padding: var(--sp-2) 10px;
+  border-radius: var(--r-sm);
+  font-size: var(--fs-13);
+  font-weight: var(--fw-regular);
+  line-height: var(--lh-normal);
+  color: var(--color-text);
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-out);
+}
+
+.checkbox-row:hover {
+  background: var(--color-surface-hover);
+}
+
+input[type="checkbox"] {
+  flex-shrink: 0;
+  width: 16px;
+  height: 16px;
+  margin: 2px 0 0;
+  accent-color: var(--color-primary);
+  cursor: pointer;
+}
+
+.input {
+  width: 100%;
+  height: var(--h-md);
+  padding: 0 10px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--r-sm);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-size: var(--fs-13);
+  font-weight: var(--fw-regular);
+  transition: border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out);
+}
+
+.input::placeholder {
+  color: var(--color-text-disabled);
+}
+
+.input:hover {
+  border-color: var(--color-border-strong);
+}
+
+.input:focus,
+.input:focus-visible {
+  outline: none;
+  border-color: var(--color-primary);
+  box-shadow: 0 0 0 3px var(--color-focus-ring);
+}
+
+select.input {
+  appearance: none;
+  -webkit-appearance: none;
+  padding-right: 30px;
+  background-image: var(--icon-select-chevron);
+  background-repeat: no-repeat;
+  background-position: right 10px center;
+  background-size: 14px;
+  text-overflow: ellipsis;
+  cursor: pointer;
+}
+
+select.input option {
+  background: var(--color-surface);
+  color: var(--color-text);
+}
+
+.select-compact {
+  flex: 1;
+  height: var(--h-sm);
+  font-size: var(--fs-12);
+}
+
+.form-grid {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: var(--sp-3);
+}
+
+/* ---------- Segmented Control（运行模式 / 纪要子 Tab / 视图切换 共用规范） ---------- */
+.mode-switch,
+.summary-subtabs,
+.view-mode-switch {
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border-radius: var(--r-md);
+  background: var(--color-surface-muted);
+}
+
+.view-mode-switch {
+  display: inline-flex;
+  padding: 2px;
+  border-radius: var(--r-sm);
+}
+
+.mode-pill,
+.summary-subtab,
+.view-pill {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: var(--color-text-secondary);
+  font-weight: var(--fw-medium);
+  white-space: nowrap;
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out);
+}
+
+.mode-pill,
+.summary-subtab {
+  flex: 1 1 0;
+  height: 28px;
+  padding: 0 var(--sp-2);
+  border-radius: var(--r-sm);
+  font-size: var(--fs-12);
+}
+
+.mode-pill {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: block;
+  line-height: 28px;
+}
+
+.mode-switch {
+  flex: 1;
+  min-width: 0;
+}
+
+.view-pill {
+  height: 22px;
+  padding: 0 10px;
+  border-radius: var(--r-xs);
+  font-size: var(--fs-11);
+}
+
+.mode-pill:hover,
+.summary-subtab:hover,
+.view-pill:hover {
+  color: var(--color-text);
+}
+
+.mode-pill.active,
+.summary-subtab.active,
+.view-pill.active {
+  background: var(--color-surface-raised);
+  color: var(--color-primary);
+  font-weight: var(--fw-semibold);
+  box-shadow: var(--shadow-xs);
+}
+
+/* ---------- Badge ---------- */
+.status-badge,
+.subtab-badge,
+.pill-badge {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+  height: 20px;
+  padding: 0 var(--sp-2);
+  border-radius: var(--r-full);
+  background: var(--color-surface-muted);
+  color: var(--color-text-secondary);
+  font-size: var(--fs-11);
+  font-weight: var(--fw-medium);
+  white-space: nowrap;
+}
+
+.subtab-badge {
+  height: 18px;
+  padding: 0 6px;
+  font-size: var(--fs-10);
+}
+
+.subtab-badge.ready,
+.pill-badge.inc {
+  background: var(--color-success-soft);
+  color: var(--color-success-text);
+}
+
+.pill-badge.final {
+  background: var(--color-primary-soft);
+  color: var(--color-primary-text);
+}
+
+/* ---------- Card ---------- */
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  padding: var(--sp-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--r-lg);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-xs);
+}
+
+.card > h3 {
+  padding-bottom: var(--sp-3);
+  border-bottom: 1px solid var(--color-divider);
+}
+
+.list-box {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-2);
+}
+
+.list-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  min-height: 40px;
+  padding: 6px 6px 6px var(--sp-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--r-md);
+  background: var(--color-surface-subtle);
+  font-size: var(--fs-13);
+  transition: border-color var(--dur-fast) var(--ease-out);
+}
+
+.list-item:hover {
+  border-color: var(--color-border-strong);
+}
+
+.list-item .btn {
+  height: var(--h-xs);
+  padding: 0 10px;
+  font-size: var(--fs-11);
+}
+
+.list-item .btn:hover:not(:disabled) {
+  background: var(--color-danger-soft);
+  border-color: var(--color-danger-border);
+  color: var(--color-danger-text);
+}
+
+/* ---------- Text Helpers ---------- */
+.empty-state,
+.hint,
+.feedback {
+  margin: 0;
+  font-size: var(--fs-12);
+  line-height: var(--lh-normal);
+  color: var(--color-text-tertiary);
+}
+
+.feedback:empty {
+  display: none;
+}
+
+/* ---------- Audio Meter ---------- */
+.audio-monitor {
+  display: flex;
+  align-items: center;
+  gap: var(--sp-4);
+  padding: var(--sp-2) var(--sp-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--r-md);
+  background: var(--color-surface-subtle);
+  animation: ds-fade-in var(--dur-base) var(--ease-out);
+}
+
+.meter-item {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+.meter-label {
+  max-width: 45%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  font-size: var(--fs-11);
+  font-weight: var(--fw-medium);
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+}
+
+.meter-track {
+  flex: 1;
+  height: 6px;
+  border-radius: var(--r-full);
+  background: var(--color-meter-track);
+  overflow: hidden;
+}
+
+.meter-fill {
+  height: 100%;
+  width: 0%;
+  border-radius: var(--r-full);
+  background: var(--color-meter-idle);
+  transition: width var(--dur-fast) ease, background var(--dur-fast) ease;
+}
+
+.meter-fill.voiced {
+  background: var(--gradient-meter-voiced);
+}

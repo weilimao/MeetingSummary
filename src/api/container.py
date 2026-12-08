@@ -1,0 +1,229 @@
+"""Dependency injection container wiring core engines, adapters, and storage."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Optional
+
+from src.adapters.asr_funasr import FunASREngine
+from src.adapters.asr_openai import OpenAICompatibleASREngine
+from src.adapters.asr_sherpa import SherpaOnnxASREngine
+from src.adapters.speaker_campp import CamPlusPlusEmbeddingEngine
+from src.adapters.speaker_sherpa import SherpaOnnxEmbeddingEngine
+from src.adapters.sqlite_repo import SqliteStorageRepo
+from src.adapters.tmeet_bridge import TmeetBridge
+from src.core.audio_capture import WindowsDualAudioSource
+from src.core.incremental_summarizer import IncrementalPromptConfig
+from src.core.meeting_exporter import save_meeting_archive
+from src.core.meeting_pipeline import MeetingPipeline
+from src.core.qa_voice_recorder import QaVoiceRecorder
+from src.core.speaker_manager import SpeakerManager
+from src.core.speaker_splitter import SpeakerChangeSplitter
+from src.core.speech_gate import SileroSpeechGate
+from src.core.summarizer import MeetingSummarizer, create_llm_provider
+from src.core.vad_segmenter import DualChannelVadSegmenter
+from src.shared.config import AppConfig, load_config, save_config
+from src.shared.event_bus import EventBus
+from src.shared.interfaces import (
+    ASREngine,
+    AudioSource,
+    LLMProvider,
+    SpeakerEmbeddingEngine,
+    StorageRepo,
+)
+from src.shared.model_manager import ModelDownloadManager
+
+
+def build_asr_engine(config: AppConfig) -> ASREngine:
+    """Create configured ASR adapter."""
+    if config.asr.provider == "openai":
+        return OpenAICompatibleASREngine(config.asr)
+    if config.asr.provider == "funasr":
+        return FunASREngine(config.asr)
+    return SherpaOnnxASREngine(config.asr)
+
+
+def build_embedding_engine(config: AppConfig) -> Optional[SpeakerEmbeddingEngine]:
+    """Create configured speaker embedding engine."""
+    if not config.speaker.enabled:
+        return None
+    if config.speaker.backend == "funasr":
+        return CamPlusPlusEmbeddingEngine(config.speaker)
+    return SherpaOnnxEmbeddingEngine(config.speaker)
+
+
+def build_llm_provider(config: AppConfig) -> LLMProvider:
+    """Create configured LLM adapter from active profile."""
+    profile = config.get_active_llm_profile()
+    return create_llm_provider(profile.provider, profile)
+
+
+def build_speech_gate(config: AppConfig) -> SileroSpeechGate:
+    """Create Silero VAD neural speech gate that drops system notification chimes."""
+    return SileroSpeechGate(
+        model_path=config.asr.silero_vad_model,
+        threshold=config.asr.silero_vad_threshold,
+        enabled=config.asr.enable_speech_gate,
+    )
+
+
+def build_speaker_splitter(
+    config: AppConfig,
+    embedding_engine: Optional[SpeakerEmbeddingEngine],
+    speech_gate: Optional[SileroSpeechGate],
+) -> SpeakerChangeSplitter:
+    """Create sub-segment speaker-change splitter for fast multi-speaker transitions."""
+    return SpeakerChangeSplitter(
+        embedding_engine=embedding_engine,
+        speech_gate=speech_gate,
+        change_threshold=config.speaker.speaker_change_threshold,
+        enabled=config.speaker.enable_speaker_split,
+    )
+
+
+@dataclass
+class AppContainer:
+    """Holds instantiated singletons for the FastAPI application."""
+
+    config: AppConfig
+    config_path: Optional[Path]
+    repo: StorageRepo
+    event_bus: EventBus
+    audio_source: AudioSource
+    vad: DualChannelVadSegmenter
+    asr_engine: ASREngine
+    embedding_engine: Optional[SpeakerEmbeddingEngine]
+    speaker_manager: SpeakerManager
+    speech_gate: Optional[SileroSpeechGate]
+    speaker_splitter: Optional[SpeakerChangeSplitter]
+    summarizer: MeetingSummarizer
+    pipeline: MeetingPipeline
+    qa_voice_recorder: QaVoiceRecorder
+    tmeet_bridge: TmeetBridge
+    model_downloader: ModelDownloadManager
+
+    @classmethod
+    def create(
+        cls,
+        config: Optional[AppConfig] = None,
+        config_path: Optional[Path] = None,
+        repo: Optional[StorageRepo] = None,
+        audio_source: Optional[AudioSource] = None,
+        asr_engine: Optional[ASREngine] = None,
+        embedding_engine: Optional[SpeakerEmbeddingEngine] = None,
+        llm_provider: Optional[LLMProvider] = None,
+        speech_gate: Optional[SileroSpeechGate] = None,
+    ) -> "AppContainer":
+        """Build full dependency graph, allowing test doubles to be injected cleanly."""
+        cfg = config or load_config(config_path)
+        storage = repo or SqliteStorageRepo(cfg.storage.db_path)
+        storage.initialize()
+        if hasattr(storage, "close_stale_running_meetings"):
+            stale_sessions = storage.close_stale_running_meetings(
+                datetime.now(timezone.utc).isoformat()
+            )
+            for stale in stale_sessions:
+                turns = storage.list_turns(stale.meeting_id)
+                summaries = storage.list_summaries(stale.meeting_id)
+                if turns or summaries:
+                    save_meeting_archive(cfg.storage.export_dir, stale, turns, summaries)
+
+        bus = EventBus()
+        src = audio_source or WindowsDualAudioSource(cfg.audio)
+        vad = DualChannelVadSegmenter(cfg.audio)
+        asr = asr_engine or build_asr_engine(cfg)
+        emb = embedding_engine if embedding_engine is not None else build_embedding_engine(cfg)
+        gate = speech_gate if speech_gate is not None else build_speech_gate(cfg)
+        spk_mgr = SpeakerManager(cfg.speaker, emb, storage, speech_gate=gate)
+        splitter = build_speaker_splitter(cfg, emb, gate)
+        llm = llm_provider or build_llm_provider(cfg)
+        summarizer = MeetingSummarizer(
+            llm,
+            storage,
+            default_detail_level=cfg.llm.summary_detail_level,
+            incremental_config=IncrementalPromptConfig.from_llm_config(cfg.llm),
+        )
+        pipeline = MeetingPipeline(
+            config=cfg,
+            audio_source=src,
+            vad=vad,
+            asr_engine=asr,
+            speaker_manager=spk_mgr,
+            summarizer=summarizer,
+            repo=storage,
+            event_bus=bus,
+            speech_gate=gate,
+            speaker_splitter=splitter,
+        )
+        return cls(
+            config=cfg,
+            config_path=config_path,
+            repo=storage,
+            event_bus=bus,
+            audio_source=src,
+            vad=vad,
+            asr_engine=asr,
+            embedding_engine=emb,
+            speaker_manager=spk_mgr,
+            speech_gate=gate,
+            speaker_splitter=splitter,
+            summarizer=summarizer,
+            pipeline=pipeline,
+            qa_voice_recorder=QaVoiceRecorder(target_sample_rate=cfg.audio.target_sample_rate),
+            tmeet_bridge=TmeetBridge(),
+            model_downloader=ModelDownloadManager(),
+        )
+
+    def apply_runtime_mode(self, mode: str) -> None:
+        """Switch between universal CPU ONNX mode ('light_cpu') and GPU large model ('gpu_large')."""
+        if mode == "gpu_large":
+            self.config.runtime_mode = "gpu_large"
+            self.config.asr.provider = "funasr"
+            self.config.asr.device = "cuda:0"
+            self.config.speaker.backend = "funasr"
+            self.config.speaker.device = "cuda:0"
+        else:
+            self.config.runtime_mode = "light_cpu"
+            self.config.asr.provider = "sherpa_onnx"
+            self.config.asr.device = "cpu"
+            self.config.speaker.backend = "sherpa_onnx"
+            self.config.speaker.device = "cpu"
+        self.reload_runtime_providers()
+
+    def reload_runtime_providers(self) -> None:
+        """Refresh LLM, ASR, and speaker embedding adapters after config edits."""
+        new_llm = build_llm_provider(self.config)
+        self.summarizer.set_llm_provider(new_llm)
+        self.summarizer.set_detail_level(self.config.llm.summary_detail_level)
+        self.summarizer.set_incremental_config(
+            IncrementalPromptConfig.from_llm_config(self.config.llm)
+        )
+        new_asr = build_asr_engine(self.config)
+        self.asr_engine = new_asr
+        self.pipeline.set_asr_engine(new_asr)
+        new_emb = build_embedding_engine(self.config)
+        self.embedding_engine = new_emb
+        self.speaker_manager.set_embedding_engine(new_emb)
+        new_gate = build_speech_gate(self.config)
+        self.speech_gate = new_gate
+        self.speaker_manager.set_speech_gate(new_gate)
+        self.pipeline.set_speech_gate(new_gate)
+        new_splitter = build_speaker_splitter(self.config, new_emb, new_gate)
+        self.speaker_splitter = new_splitter
+        self.pipeline.set_speaker_splitter(new_splitter)
+
+    def persist_config(self) -> Path:
+        return save_config(self.config, self.config_path)
+
+    async def shutdown(self) -> None:
+        """Stop active meeting pipeline and close database connections."""
+        if self.qa_voice_recorder.is_recording:
+            try:
+                self.qa_voice_recorder.cancel()
+            except Exception:
+                pass
+        if self.pipeline.active_session is not None:
+            await self.pipeline.stop_meeting()
+        self.repo.close()

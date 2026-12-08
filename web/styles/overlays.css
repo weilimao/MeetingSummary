@@ -1,0 +1,166 @@
+/* ==========================================================================
+   Overlays · Alert 横幅 / Modal 弹窗 / 显隐状态契约
+   ========================================================================== */
+
+/* ---------- Alert ---------- */
+.model-alert,
+.error-alert,
+.save-alert,
+.summary-progress {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--sp-2);
+  min-height: var(--h-md);
+  padding: 6px 10px 6px 34px;
+  border: 1px solid transparent;
+  border-radius: var(--r-md);
+  font-size: var(--fs-12);
+  line-height: var(--lh-normal);
+  animation: ds-fade-in var(--dur-base) var(--ease-out);
+}
+
+.model-alert,
+.save-alert {
+  justify-content: space-between;
+  flex-wrap: wrap;
+}
+
+.model-alert {
+  background: var(--color-warning-soft);
+  border-color: var(--color-warning-border);
+  color: var(--color-warning-text);
+}
+
+.error-alert {
+  background: var(--color-danger-soft);
+  border-color: var(--color-danger-border);
+  color: var(--color-danger-text);
+}
+
+.save-alert {
+  background: var(--color-success-soft);
+  border-color: var(--color-success-border);
+  color: var(--color-success-text);
+}
+
+.save-alert-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.model-alert .btn,
+.save-alert .btn {
+  height: var(--h-xs);
+  padding: 0 10px;
+  font-size: var(--fs-11);
+}
+
+.summary-progress {
+  overflow: hidden;
+  background: var(--color-primary-soft);
+  border-color: var(--color-primary-border);
+  color: var(--color-primary-text);
+  font-weight: var(--fw-medium);
+}
+
+.summary-progress::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--gradient-shimmer);
+  animation: ds-shimmer 1.6s var(--ease-in-out) infinite;
+  pointer-events: none;
+}
+
+/* ---------- Modal ---------- */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-modal);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--sp-4);
+  background: var(--color-overlay);
+  -webkit-backdrop-filter: blur(4px);
+  backdrop-filter: blur(4px);
+  animation: ds-fade-in var(--dur-base) var(--ease-out);
+}
+
+.modal {
+  display: flex;
+  flex-direction: column;
+  gap: var(--sp-3);
+  width: 100%;
+  max-width: 380px;
+  padding: var(--sp-5);
+  border: 1px solid var(--color-border);
+  border-radius: var(--r-lg);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-lg);
+  animation: ds-pop-in var(--dur-slow) var(--ease-out);
+}
+
+.modal h3 {
+  font-size: var(--fs-16);
+}
+
+.modal > .btn-row {
+  justify-content: flex-end;
+  padding-top: var(--sp-1);
+}
+
+.modal-wide {
+  max-width: 800px;
+  max-height: 88vh;
+}
+
+.modal-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--sp-2);
+  min-width: 0;
+}
+
+.modal-header h3 {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* 完整归档预览弹窗正文 */
+.md-preview-body {
+  flex: 1;
+  min-height: 220px;
+  max-height: 64vh;
+  overflow-y: auto;
+  padding: var(--sp-4) var(--sp-5);
+  border: 1px solid var(--color-border);
+  border-radius: var(--r-md);
+  background: var(--color-surface-subtle);
+}
+
+@media (max-width: 480px) {
+  .modal {
+    padding: var(--sp-4);
+  }
+
+  .md-preview-body {
+    padding: var(--sp-3) var(--sp-4);
+  }
+}
+
+/* ---------- Visibility States（JS 通过 .hidden 控制显隐，语义不可变） ---------- */
+.modal-backdrop.hidden,
+.model-alert.hidden,
+.audio-monitor.hidden,
+.error-alert.hidden,
+.save-alert.hidden,
+.summary-progress.hidden,
+.summary-meta.hidden {
+  display: none;
+}

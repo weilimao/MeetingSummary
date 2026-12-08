@@ -1,0 +1,9 @@
+[project]
+name = "txhy-meeting-summary"
+version = "0.1.0"
+description = "Tencent Meeting local audio listener with speaker diarization, role attribution, and OpenAI/Anthropic summarization"
+requires-python = ">=3.11,<3.13"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"

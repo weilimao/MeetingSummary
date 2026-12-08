@@ -1,0 +1,33 @@
+# Local runtime configuration (keep config.example.yaml)
+config.yaml
+
+# Local databases and exported meeting notes
+data/
+
+# Downloaded offline ASR / VAD / speaker models
+models/
+
+# Python caches and environments
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.venv/
+venv/
+*.egg-info/
+dist/
+build/
+
+# Frontend dependencies, build output, and TS caches
+frontend/node_modules/
+frontend/dist/
+*.tsbuildinfo
+
+# Environment variables and logs
+.env
+.env.*
+*.log
+
+# OS metadata
+.DS_Store
+Thumbs.db
