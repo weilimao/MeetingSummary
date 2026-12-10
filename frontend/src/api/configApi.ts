@@ -3,10 +3,14 @@ import type {
   AppConfigPayload,
   ASRProviderName,
   AudioChannelsConfig,
+  DownloadProgressInfo,
+  GpuModelsStatus,
   LLMProviderName,
   LocalModelsStatus,
+  McpConnectionInfo,
   RegisteredVoiceprint,
   RuntimeMode,
+  StorageLocationUpdateResult,
 } from "../types/config";
 import type { AudioDevicesInfo, DetailLevel } from "../types/meeting";
 
@@ -39,11 +43,26 @@ export const configApi = {
     return apiJson(`/api/config/llm/${encodeURIComponent(profileName)}/key`);
   },
 
-  updateSummaryDetail(level: DetailLevel): Promise<{ ok: boolean; summary_detail_level: DetailLevel }> {
+  updateSummaryConfig(payload: {
+    summary_detail_level?: DetailLevel;
+    enable_incremental_summary?: boolean;
+  }): Promise<{
+    ok: boolean;
+    summary_detail_level: DetailLevel;
+    enable_incremental_summary: boolean;
+  }> {
     return apiJson("/api/config/summary", {
       method: "PUT",
-      body: JSON.stringify({ summary_detail_level: level }),
+      body: JSON.stringify(payload),
     });
+  },
+
+  updateSummaryDetail(level: DetailLevel): Promise<{
+    ok: boolean;
+    summary_detail_level: DetailLevel;
+    enable_incremental_summary?: boolean;
+  }> {
+    return configApi.updateSummaryConfig({ summary_detail_level: level });
   },
 
   updateAsr(payload: {
@@ -100,8 +119,32 @@ export const configApi = {
     return apiJson("/api/config/models/status");
   },
 
-  downloadModels(): Promise<{ started: boolean; downloading: boolean; message: string }> {
+  downloadModels(): Promise<{
+    started: boolean;
+    downloading: boolean;
+    message: string;
+    progress?: DownloadProgressInfo | null;
+  }> {
     return apiJson("/api/config/models/download", { method: "POST" });
+  },
+
+  getGpuModelsStatus(): Promise<GpuModelsStatus> {
+    return apiJson("/api/config/gpu/models/status");
+  },
+
+  downloadGpuModels(): Promise<{
+    started: boolean;
+    downloading: boolean;
+    message: string;
+    progress?: DownloadProgressInfo | null;
+  }> {
+    return apiJson("/api/config/gpu/models/download", { method: "POST" });
+  },
+
+  getGpuInstallScriptUrl(mirror: "cn" | "official" = "cn", downloadModels = true): string {
+    return `/api/config/gpu/install-script?mirror=${encodeURIComponent(mirror)}&download_models=${
+      downloadModels ? "true" : "false"
+    }`;
   },
 
   listVoiceprints(): Promise<{ voiceprints: RegisteredVoiceprint[] }> {
@@ -122,6 +165,28 @@ export const configApi = {
   deleteVoiceprint(speakerId: string): Promise<{ ok: boolean }> {
     return apiJson(`/api/config/voiceprints/${encodeURIComponent(speakerId)}`, {
       method: "DELETE",
+    });
+  },
+
+  getMcpInfo(): Promise<McpConnectionInfo> {
+    return apiJson<McpConnectionInfo>("/api/config/mcp");
+  },
+
+  browseStorageDirectory(initialDir = ""): Promise<{ cancelled: boolean; path: string }> {
+    return apiJson("/api/config/storage/browse", {
+      method: "POST",
+      body: JSON.stringify({ initial_dir: initialDir }),
+    });
+  },
+
+  updateStorageLocation(payload: {
+    data_dir: string;
+    migrate_existing: boolean;
+    reset_to_default?: boolean;
+  }): Promise<StorageLocationUpdateResult> {
+    return apiJson<StorageLocationUpdateResult>("/api/config/storage", {
+      method: "PUT",
+      body: JSON.stringify(payload),
     });
   },
 };

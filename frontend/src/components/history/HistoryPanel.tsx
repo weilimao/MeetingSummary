@@ -1,14 +1,11 @@
 import {
-  CheckSquareOutlined,
+  CalendarOutlined,
   ClearOutlined,
   DeleteOutlined,
-  EditOutlined,
-  ExportOutlined,
   EyeOutlined,
-  FileTextOutlined,
   MessageOutlined,
-  ProfileOutlined,
   ReloadOutlined,
+  SearchOutlined,
   UploadOutlined,
 } from "@ant-design/icons";
 import {
@@ -16,7 +13,8 @@ import {
   Card,
   Checkbox,
   Empty,
-  Popconfirm,
+  Input,
+  Segmented,
   Select,
   Space,
   Tag,
@@ -30,8 +28,18 @@ import type {
   MergedSourceKind,
   PreferSummaryKind,
 } from "../../types/meeting";
-import { formatDateTime } from "../../utils/format";
+import { groupMeetingsByDate } from "../../utils/format";
+import { ConfirmBatchDeleteModal } from "../modals/ConfirmBatchDeleteModal";
 import { RenameMeetingModal } from "../modals/RenameMeetingModal";
+import { HistoryCard } from "./HistoryCard";
+
+type HistoryFilterMode = "all" | "has_summary";
+
+function isLiveMeeting(m: MeetingListItem): boolean {
+  return m.is_actually_running !== undefined
+    ? Boolean(m.is_actually_running)
+    : m.status === "running";
+}
 
 interface HistoryPanelProps {
   meetings: MeetingListItem[];
@@ -44,9 +52,11 @@ interface HistoryPanelProps {
   onRefresh: () => void;
   onOpenSummary: (meetingId: string) => void;
   onOpenTranscript: (meetingId: string) => void;
+  onCloseMeeting?: () => void;
   onExportMeeting: (meetingId: string, title: string) => void;
   onRenameMeeting: (meetingId: string, title: string) => Promise<void>;
   onDeleteMeeting: (meetingId: string) => Promise<void>;
+  onDeleteMeetings?: (meetingIds: string[]) => Promise<{ deletedIds: string[]; failedCount: number }>;
   onPreviewMerged: (meetingIds: string[]) => void;
   onMergeAndAsk: (meetingIds: string[]) => void;
   onImportFiles: (files: Array<{ filename: string; content: string }>) => Promise<ImportMeetingsResponse>;
@@ -63,9 +73,11 @@ export function HistoryPanel({
   onRefresh,
   onOpenSummary,
   onOpenTranscript,
+  onCloseMeeting,
   onExportMeeting,
   onRenameMeeting,
   onDeleteMeeting,
+  onDeleteMeetings,
   onPreviewMerged,
   onMergeAndAsk,
   onImportFiles,
@@ -73,8 +85,12 @@ export function HistoryPanel({
   const [editingMeeting, setEditingMeeting] = useState<MeetingListItem | null>(null);
   const [renaming, setRenaming] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [batchDeleteOpen, setBatchDeleteOpen] = useState(false);
+  const [batchDeleting, setBatchDeleting] = useState(false);
   const [importing, setImporting] = useState(false);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [searchKeyword, setSearchKeyword] = useState("");
+  const [filterMode, setFilterMode] = useState<HistoryFilterMode>("all");
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
@@ -83,13 +99,52 @@ export function HistoryPanel({
   }, [meetings]);
 
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
-  const summarizedIds = useMemo(
-    () =>
-      meetings
-        .filter((m) => m.has_final_summary || m.has_incremental_summary || (m.turn_count ?? 0) > 0)
-        .map((m) => m.meeting_id),
-    [meetings],
+
+  const filteredMeetings = useMemo(() => {
+    const kw = searchKeyword.trim().toLowerCase();
+    return meetings.filter((m) => {
+      if (filterMode === "has_summary" && !m.has_final_summary && !m.has_incremental_summary) {
+        return false;
+      }
+      if (kw) {
+        const title = (m.title || "").toLowerCase();
+        if (!title.includes(kw)) return false;
+      }
+      return true;
+    });
+  }, [meetings, filterMode, searchKeyword]);
+
+  const visibleAllIds = useMemo(
+    () => filteredMeetings.map((m) => m.meeting_id),
+    [filteredMeetings],
   );
+
+  const allVisibleSelected =
+    visibleAllIds.length > 0 && visibleAllIds.every((id) => selectedSet.has(id));
+  const someVisibleSelected =
+    !allVisibleSelected && visibleAllIds.some((id) => selectedSet.has(id));
+
+  const selectedMeetings = useMemo(
+    () => meetings.filter((m) => selectedSet.has(m.meeting_id)),
+    [meetings, selectedSet],
+  );
+  const deletableSelectedMeetings = useMemo(
+    () => selectedMeetings.filter((m) => !isLiveMeeting(m)),
+    [selectedMeetings],
+  );
+  const skippedLiveCount = selectedMeetings.length - deletableSelectedMeetings.length;
+
+  const dateGroups = useMemo(() => groupMeetingsByDate(filteredMeetings), [filteredMeetings]);
+
+  const handleToggleSelectAllVisible = () => {
+    if (visibleAllIds.length === 0) return;
+    const targetSet = new Set(visibleAllIds);
+    setSelectedIds((prev) =>
+      allVisibleSelected
+        ? prev.filter((id) => !targetSet.has(id))
+        : Array.from(new Set([...prev, ...visibleAllIds])),
+    );
+  };
 
   const toggleSelect = (meetingId: string, checked: boolean) => {
     setSelectedIds((prev) => {
@@ -98,10 +153,6 @@ export function HistoryPanel({
       }
       return prev.filter((id) => id !== meetingId);
     });
-  };
-
-  const openRenameDialog = (item: MeetingListItem) => {
-    setEditingMeeting(item);
   };
 
   const handleConfirmRename = async (nextTitle: string) => {
@@ -121,6 +172,35 @@ export function HistoryPanel({
       await onDeleteMeeting(meetingId);
     } finally {
       setDeletingId(null);
+    }
+  };
+
+  const handleConfirmBatchDelete = async () => {
+    const targetIds = deletableSelectedMeetings.map((m) => m.meeting_id);
+    if (targetIds.length === 0) {
+      setBatchDeleteOpen(false);
+      return;
+    }
+    setBatchDeleting(true);
+    try {
+      let deletedSet: Set<string>;
+      if (onDeleteMeetings) {
+        const res = await onDeleteMeetings(targetIds);
+        deletedSet = new Set(res.deletedIds);
+      } else {
+        const results = await Promise.allSettled(
+          targetIds.map((id) => onDeleteMeeting(id).then(() => id)),
+        );
+        deletedSet = new Set(
+          results
+            .filter((r): r is PromiseFulfilledResult<string> => r.status === "fulfilled")
+            .map((r) => r.value),
+        );
+      }
+      setSelectedIds((prev) => prev.filter((id) => !deletedSet.has(id)));
+      setBatchDeleteOpen(false);
+    } finally {
+      setBatchDeleting(false);
     }
   };
 
@@ -163,7 +243,13 @@ export function HistoryPanel({
         onChange={handleFileChange}
       />
       <Card
-        title="已保存会议记录"
+        className="history-shell-card"
+        title={
+          <Space size={8}>
+            <span>已保存会议记录</span>
+            <span className="history-count-badge">共 {meetings.length} 场</span>
+          </Space>
+        }
         extra={
           <Space size={8}>
             <Tooltip title="导入他人导出的 .md 会议归档（支持一次多选）">
@@ -183,223 +269,153 @@ export function HistoryPanel({
           </Space>
         }
       >
-        <div
-          style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            flexWrap: "wrap",
-            gap: 8,
-            marginBottom: 14,
-          }}
-        >
-          <Typography.Paragraph type="secondary" style={{ marginBottom: 0, fontSize: 12 }}>
-            支持勾选多场会议合并提问（优先用纪要，未生成纪要时自动纳入逐字稿）；双纪要会议可独立指定来源。
-          </Typography.Paragraph>
-          <Space wrap size={6}>
-            <Tag color={selectedIds.length > 0 ? "blue" : "default"}>
-              已选 {selectedIds.length} 场
-            </Tag>
-            <Select
-              size="small"
-              value={preferKind}
-              style={{ minWidth: 152 }}
-              aria-label="合并默认纪要优先级"
-              onChange={(val) => onChangePreferKind(val as PreferSummaryKind)}
-              options={[
-                { label: "默认：优先完整纪要", value: "auto" },
-                { label: "默认：优先增量纪要", value: "prefer_incremental" },
-              ]}
-            />
-            <Button
-              size="small"
-              icon={<CheckSquareOutlined />}
-              disabled={summarizedIds.length === 0}
-              onClick={() => setSelectedIds(summarizedIds)}
-            >
-              全选有内容
-            </Button>
-            <Button
-              size="small"
-              icon={<ClearOutlined />}
-              disabled={selectedIds.length === 0}
-              onClick={() => setSelectedIds([])}
-            >
-              清空
-            </Button>
-            <Button
-              size="small"
-              icon={<EyeOutlined />}
-              disabled={selectedIds.length === 0}
-              loading={mergedLoading}
-              onClick={() => onPreviewMerged(selectedIds)}
-            >
-              合并预览
-            </Button>
-            <Button
-              size="small"
-              type="primary"
-              icon={<MessageOutlined />}
-              disabled={selectedIds.length === 0}
-              loading={mergedLoading}
-              onClick={() => onMergeAndAsk(selectedIds)}
-            >
-              合并纪要并提问
-            </Button>
-          </Space>
+        <div className="history-toolbar">
+          <div className="history-filter-row">
+            <div className="history-filter-controls">
+              <Input
+                allowClear
+                size="small"
+                prefix={<SearchOutlined />}
+                placeholder="搜索会议名称..."
+                aria-label="搜索历史会议名称"
+                className="history-search-input"
+                value={searchKeyword}
+                onChange={(e) => setSearchKeyword(e.target.value)}
+              />
+              <Segmented
+                size="small"
+                value={filterMode}
+                onChange={(val) => setFilterMode(val as HistoryFilterMode)}
+                options={[
+                  { label: "全部", value: "all" },
+                  { label: "含纪要", value: "has_summary" },
+                ]}
+              />
+            </div>
+            <Typography.Text type="secondary" className="history-tip-text">
+              支持勾选多场会议合并提问（优先用纪要，未生成纪要时自动纳入逐字稿）；双纪要会议可独立指定来源。
+            </Typography.Text>
+          </div>
+
+          <div
+            className={`history-batch-bar ${selectedIds.length > 0 ? "has-selection" : ""}`}
+          >
+            <Space wrap size={8}>
+              <Checkbox
+                checked={allVisibleSelected}
+                indeterminate={someVisibleSelected}
+                disabled={visibleAllIds.length === 0}
+                onChange={handleToggleSelectAllVisible}
+              >
+                全选
+              </Checkbox>
+              <Tag color={selectedIds.length > 0 ? "blue" : "default"} style={{ marginRight: 0 }}>
+                已选 {selectedIds.length} 场
+              </Tag>
+              <Select
+                size="small"
+                value={preferKind}
+                style={{ minWidth: 156 }}
+                aria-label="合并默认纪要优先级"
+                onChange={(val) => onChangePreferKind(val as PreferSummaryKind)}
+                options={[
+                  { label: "默认：优先完整纪要", value: "auto" },
+                  { label: "默认：优先增量纪要", value: "prefer_incremental" },
+                ]}
+              />
+            </Space>
+
+            <Space wrap size={6}>
+              <Button
+                size="small"
+                icon={<ClearOutlined />}
+                disabled={selectedIds.length === 0}
+                onClick={() => setSelectedIds([])}
+              >
+                清空
+              </Button>
+              <Button
+                size="small"
+                icon={<EyeOutlined />}
+                disabled={selectedIds.length === 0}
+                loading={mergedLoading}
+                onClick={() => onPreviewMerged(selectedIds)}
+              >
+                合并预览
+              </Button>
+              <Button
+                size="small"
+                type="primary"
+                icon={<MessageOutlined />}
+                disabled={selectedIds.length === 0}
+                loading={mergedLoading}
+                onClick={() => onMergeAndAsk(selectedIds)}
+              >
+                合并纪要并提问
+              </Button>
+              <Tooltip
+                title={
+                  selectedIds.length > 0 && deletableSelectedMeetings.length === 0
+                    ? "正在监听中的会议需先停止监听后再删除"
+                    : "批量删除所选会议记录"
+                }
+              >
+                <Button
+                  size="small"
+                  danger
+                  icon={<DeleteOutlined />}
+                  disabled={deletableSelectedMeetings.length === 0 || batchDeleting}
+                  loading={batchDeleting}
+                  onClick={() => setBatchDeleteOpen(true)}
+                >
+                  {deletableSelectedMeetings.length > 0
+                    ? `批量删除 (${deletableSelectedMeetings.length})`
+                    : "批量删除"}
+                </Button>
+              </Tooltip>
+            </Space>
+          </div>
         </div>
 
         {meetings.length === 0 ? (
           <Empty description="暂无历史会议记录" />
+        ) : filteredMeetings.length === 0 ? (
+          <Empty description="没有符合筛选条件的会议记录" />
         ) : (
-          <div className="history-grid">
-            {meetings.map((m) => {
-              const isLive =
-                m.is_actually_running !== undefined
-                  ? Boolean(m.is_actually_running)
-                  : m.status === "running";
-              const isActive = m.meeting_id === currentMeetingId;
-              const timeText = m.ended_at
-                ? `${formatDateTime(m.started_at)} ~ ${formatDateTime(m.ended_at)}`
-                : `开始于 ${formatDateTime(m.started_at)}`;
-
-              return (
-                <Card
-                  key={m.meeting_id}
-                  size="small"
-                  hoverable
-                  className={isActive ? "history-card-active" : undefined}
-                  title={
-                    <Space size={6} style={{ maxWidth: "100%" }}>
-                      <Checkbox
-                        checked={selectedSet.has(m.meeting_id)}
-                        aria-label={`选择合并 ${m.title || m.meeting_id}`}
-                        onClick={(e) => e.stopPropagation()}
-                        onChange={(e) => toggleSelect(m.meeting_id, e.target.checked)}
-                      />
-                      <span
-                        style={{
-                          overflow: "hidden",
-                          textOverflow: "ellipsis",
-                          whiteSpace: "nowrap",
-                        }}
-                      >
-                        {m.title || "未命名会议"}
-                      </span>
-                      <Tooltip title="编辑会议名称">
-                        <Button
-                          type="text"
-                          size="small"
-                          icon={<EditOutlined />}
-                          aria-label={`编辑名称 ${m.title || m.meeting_id}`}
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            openRenameDialog(m);
-                          }}
-                        />
-                      </Tooltip>
-                    </Space>
-                  }
-                  extra={
-                    <Tag color={isLive ? "processing" : "default"}>
-                      {isLive ? "监听中" : "已保存"}
-                    </Tag>
-                  }
-                >
-                  <Typography.Text
-                    type="secondary"
-                    style={{ display: "block", fontSize: 12, marginBottom: 10 }}
-                  >
-                    {timeText}
-                  </Typography.Text>
-
-                  <div
-                    style={{
-                      display: "flex",
-                      alignItems: "center",
-                      justifyContent: "space-between",
-                      flexWrap: "wrap",
-                      gap: 8,
-                    }}
-                  >
-                    <Space size={4} wrap>
-                      <Tag>{m.turn_count ?? 0} 条发言</Tag>
-                      {m.has_final_summary && <Tag color="blue">含完整纪要</Tag>}
-                      {m.has_incremental_summary && (
-                        <Tag color="green">
-                          增量纪要({m.incremental_summary_count ?? 1})
-                        </Tag>
-                      )}
-                      {m.has_final_summary && m.has_incremental_summary && (
-                        <Select
-                          size="small"
-                          value={
-                            sourceOverrides[m.meeting_id] ||
-                            (preferKind === "prefer_incremental" ? "incremental" : "final")
-                          }
-                          aria-label={`指定 ${m.title || m.meeting_id} 合并来源`}
-                          onClick={(e) => e.stopPropagation()}
-                          onChange={(val) =>
-                            onChangeSourceOverride(m.meeting_id, val as MergedSourceKind)
-                          }
-                          options={[
-                            { label: "合并用：完整纪要", value: "final" },
-                            { label: "合并用：增量纪要", value: "incremental" },
-                          ]}
-                        />
-                      )}
-                    </Space>
-
-                    <Space size={6} wrap>
-                      <Button
-                        size="small"
-                        type="primary"
-                        ghost
-                        icon={<ProfileOutlined />}
-                        onClick={() => onOpenSummary(m.meeting_id)}
-                      >
-                        总结详情
-                      </Button>
-                      <Button
-                        size="small"
-                        icon={<FileTextOutlined />}
-                        onClick={() => onOpenTranscript(m.meeting_id)}
-                      >
-                        逐字稿
-                      </Button>
-                      <Button
-                        size="small"
-                        icon={<ExportOutlined />}
-                        onClick={() => onExportMeeting(m.meeting_id, m.title)}
-                      >
-                        导出
-                      </Button>
-                      <Popconfirm
-                        title="确认删除该会议记录？"
-                        description="将同步移除本地数据库记录及导出归档文件，删除后不可恢复。"
-                        okText="确认删除"
-                        cancelText="取消"
-                        okButtonProps={{ danger: true, loading: deletingId === m.meeting_id }}
-                        disabled={isLive}
-                        onConfirm={() => handleDelete(m.meeting_id)}
-                      >
-                        <Button
-                          size="small"
-                          danger
-                          icon={<DeleteOutlined />}
-                          disabled={isLive}
-                          loading={deletingId === m.meeting_id}
-                          title={isLive ? "正在监听中的会议不可删除" : "删除会议记录"}
-                          aria-label={`删除 ${m.title || m.meeting_id}`}
-                        >
-                          删除
-                        </Button>
-                      </Popconfirm>
-                    </Space>
-                  </div>
-                </Card>
-              );
-            })}
+          <div className="history-groups">
+            {dateGroups.map((group) => (
+              <section key={group.dateKey} className="history-date-group">
+                <div className="history-date-header">
+                  <span className="history-date-label">
+                    <CalendarOutlined />
+                    <span>{group.label}</span>
+                  </span>
+                  <span className="history-date-line" aria-hidden="true" />
+                  <span className="history-date-count">{group.items.length} 场</span>
+                </div>
+                <div className="history-grid">
+                  {group.items.map((m) => (
+                    <HistoryCard
+                      key={m.meeting_id}
+                      meeting={m}
+                      isActive={m.meeting_id === currentMeetingId}
+                      isSelected={selectedSet.has(m.meeting_id)}
+                      isDeleting={deletingId === m.meeting_id}
+                      preferKind={preferKind}
+                      sourceOverride={sourceOverrides[m.meeting_id]}
+                      onToggleSelect={toggleSelect}
+                      onChangeSourceOverride={onChangeSourceOverride}
+                      onOpenSummary={onOpenSummary}
+                      onOpenTranscript={onOpenTranscript}
+                      onCloseMeeting={onCloseMeeting}
+                      onExportMeeting={onExportMeeting}
+                      onEditTitle={setEditingMeeting}
+                      onDeleteMeeting={handleDelete}
+                    />
+                  ))}
+                </div>
+              </section>
+            ))}
           </div>
         )}
       </Card>
@@ -410,6 +426,17 @@ export function HistoryPanel({
         confirmLoading={renaming}
         onCancel={() => setEditingMeeting(null)}
         onConfirm={handleConfirmRename}
+      />
+
+      <ConfirmBatchDeleteModal
+        open={batchDeleteOpen}
+        meetings={deletableSelectedMeetings}
+        skippedLiveCount={skippedLiveCount}
+        confirmLoading={batchDeleting}
+        onCancel={() => {
+          if (!batchDeleting) setBatchDeleteOpen(false);
+        }}
+        onConfirm={handleConfirmBatchDelete}
       />
     </div>
   );

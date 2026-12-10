@@ -64,7 +64,7 @@ export function TranscriptPanel({
       <div className="transcript-stream" ref={listRef}>
         {turns.length === 0 ? (
           <div style={{ margin: "auto" }}>
-            <Empty description="点击「开始监听」，即可实时采集腾讯会议声音并按角色转写" />
+            <Empty description="点击「开始监听」，即可实时采集会议声音并按角色转写" />
           </div>
         ) : (
           turns.map((t) => {

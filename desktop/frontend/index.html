@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>AI 会议笔记</title>
+    <style>
+      :root {
+        color-scheme: light dark;
+        --bg: #f5f7fb;
+        --card: #ffffff;
+        --text: #162033;
+        --muted: #64748b;
+        --brand: #1677ff;
+        --border: #e2e8f0;
+        --err: #dc2626;
+      }
+      @media (prefers-color-scheme: dark) {
+        :root {
+          --bg: #0f172a;
+          --card: #1e293b;
+          --text: #f1f5f9;
+          --muted: #94a3b8;
+          --brand: #3b82f6;
+          --border: #334155;
+          --err: #f87171;
+        }
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html,
+      body {
+        margin: 0;
+        width: 100%;
+        height: 100%;
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+        background: var(--bg);
+        color: var(--text);
+        display: flex;
+        align-items: center;
+        justify-content: center;
+      }
+      .splash-card {
+        width: min(440px, 90vw);
+        padding: 32px 28px;
+        border-radius: 16px;
+        background: var(--card);
+        border: 1px solid var(--border);
+        box-shadow: 0 12px 36px rgba(15, 23, 42, 0.08);
+        text-align: center;
+      }
+      .spinner {
+        width: 40px;
+        height: 40px;
+        margin: 0 auto 18px;
+        border: 3px solid var(--border);
+        border-top-color: var(--brand);
+        border-radius: 50%;
+        animation: spin 0.85s linear infinite;
+      }
+      .spinner.hidden {
+        display: none;
+      }
+      @keyframes spin {
+        to {
+          transform: rotate(360deg);
+        }
+      }
+      h1 {
+        margin: 0 0 8px;
+        font-size: 20px;
+        font-weight: 600;
+      }
+      p {
+        margin: 0;
+        font-size: 13px;
+        line-height: 1.6;
+        color: var(--muted);
+      }
+      .error-box {
+        display: none;
+        margin-top: 16px;
+        padding: 12px;
+        border-radius: 10px;
+        background: rgba(220, 38, 38, 0.08);
+        color: var(--err);
+        font-size: 12px;
+        text-align: left;
+        word-break: break-word;
+        white-space: pre-wrap;
+      }
+      .error-box.visible {
+        display: block;
+      }
+      .retry-btn {
+        display: none;
+        margin: 16px auto 0;
+        padding: 8px 18px;
+        border: none;
+        border-radius: 8px;
+        background: var(--brand);
+        color: #fff;
+        font-size: 13px;
+        cursor: pointer;
+      }
+      .retry-btn.visible {
+        display: inline-block;
+      }
+    </style>
+  </head>
+  <body>
+    <main class="splash-card">
+      <div id="spinner" class="spinner"></div>
+      <h1>AI 会议笔记</h1>
+      <p id="status-text">正在启动本地会议服务与音频引擎，请稍候...</p>
+      <div id="error-box" class="error-box"></div>
+      <button id="retry-btn" class="retry-btn" type="button">重试启动</button>
+    </main>
+    <script>
+      (function () {
+        const statusEl = document.getElementById("status-text");
+        const errorEl = document.getElementById("error-box");
+        const spinnerEl = document.getElementById("spinner");
+        const retryBtn = document.getElementById("retry-btn");
+        let navigated = false;
+
+        async function navigateTo(url) {
+          if (navigated || !url) return;
+          navigated = true;
+          statusEl.textContent = "服务已就绪，正在进入工作台...";
+          let targetUrl = url;
+          try {
+            if (window.go && window.go.main && window.go.main.App && window.go.main.App.GetDesktopBridge) {
+              const bridge = await window.go.main.App.GetDesktopBridge();
+              if (bridge && bridge.control_url && bridge.token) {
+                targetUrl =
+                  url.replace(/\/+$/, "") +
+                  "/#txhy_ctl=" +
+                  encodeURIComponent(bridge.control_url) +
+                  "&txhy_token=" +
+                  encodeURIComponent(bridge.token);
+              }
+            }
+          } catch (err) {
+            // Fall back to plain backend URL if bridge lookup fails
+          }
+          window.location.replace(targetUrl);
+        }
+
+        function showError(msg) {
+          spinnerEl.classList.add("hidden");
+          statusEl.textContent = "本地服务启动失败";
+          errorEl.textContent = msg || "未知错误";
+          errorEl.classList.add("visible");
+          retryBtn.classList.add("visible");
+        }
+
+        async function pollStatus() {
+          if (navigated) return;
+          try {
+            if (window.go && window.go.main && window.go.main.App && window.go.main.App.GetBackendStatus) {
+              const res = await window.go.main.App.GetBackendStatus();
+              if (res && res.ready && res.url) {
+                navigateTo(res.url);
+                return;
+              }
+              if (res && res.error) {
+                showError(res.error);
+                return;
+              }
+            }
+          } catch (err) {
+            // Wait until Wails bindings are ready
+          }
+          setTimeout(pollStatus, 200);
+        }
+
+        retryBtn.addEventListener("click", async () => {
+          errorEl.classList.remove("visible");
+          retryBtn.classList.remove("visible");
+          spinnerEl.classList.remove("hidden");
+          statusEl.textContent = "正在重新启动本地服务...";
+          try {
+            if (window.go && window.go.main && window.go.main.App && window.go.main.App.RestartBackend) {
+              await window.go.main.App.RestartBackend();
+            }
+          } catch (err) {
+            showError(String(err));
+            return;
+          }
+          setTimeout(pollStatus, 250);
+        });
+
+        pollStatus();
+      })();
+    </script>
+  </body>
+</html>

@@ -3,6 +3,7 @@ import { meetingApi } from "../api/meetingApi";
 import { streamSseEvents } from "../api/sseClient";
 import { subscribeEvents } from "../api/wsClient";
 import type { AudioChannelsConfig } from "../types/config";
+import { formatDefaultMeetingTitle, isDefaultMeetingTitle } from "../utils/format";
 import type { QaStreamEvent, SummarizeStreamEvent } from "../types/events";
 import type {
   AudioDevicesInfo,
@@ -11,6 +12,9 @@ import type {
   MeetingSummary,
   MergedSourceKind,
   PreferSummaryKind,
+  QaConversationTurn,
+  QaHistoryMessage,
+  QaMode,
   SaveBannerInfo,
   SingleQaSourceKind,
   SpeakerProfile,
@@ -33,8 +37,9 @@ interface UseMeetingWorkspaceOptions {
 
 export function useMeetingWorkspace(options?: UseMeetingWorkspaceOptions) {
   const [currentMeetingId, setCurrentMeetingId] = useState<string | null>(null);
-  const [meetingTitle, setMeetingTitle] = useState<string>("腾讯会议纪要");
+  const [meetingTitle, setMeetingTitle] = useState<string>(() => formatDefaultMeetingTitle());
   const [isRunning, setIsRunning] = useState<boolean>(false);
+  const [isStopping, setIsStopping] = useState<boolean>(false);
   const [isSummarizing, setIsSummarizing] = useState<boolean>(false);
   const [turns, setTurns] = useState<TranscriptTurn[]>([]);
   const [speakers, setSpeakers] = useState<SpeakerProfile[]>([]);
@@ -46,6 +51,8 @@ export function useMeetingWorkspace(options?: UseMeetingWorkspaceOptions) {
   const [summaryViewMode, setSummaryViewMode] = useState<SummaryViewMode>("rendered");
   const [streamingSummaryText, setStreamingSummaryText] = useState<string>("");
   const [summaryProgress, setSummaryProgress] = useState<string>("");
+  const [qaMode, setQaMode] = useState<QaMode>("single");
+  const [qaTurns, setQaTurns] = useState<QaConversationTurn[]>([]);
   const [qaQuestion, setQaQuestion] = useState<string>("");
   const [qaAnswer, setQaAnswer] = useState<string>("");
   const [qaLoading, setQaLoading] = useState<boolean>(false);
@@ -59,6 +66,36 @@ export function useMeetingWorkspace(options?: UseMeetingWorkspaceOptions) {
   currentMeetingIdRef.current = currentMeetingId;
   const onAudioChannelsSyncRef = useRef(options?.onAudioChannelsSync);
   onAudioChannelsSyncRef.current = options?.onAudioChannelsSync;
+  const summaryAbortRef = useRef<AbortController | null>(null);
+  const singleQaAbortRef = useRef<AbortController | null>(null);
+  const qaModeRef = useRef<QaMode>(qaMode);
+  qaModeRef.current = qaMode;
+  const qaTurnsRef = useRef<QaConversationTurn[]>(qaTurns);
+  qaTurnsRef.current = qaTurns;
+  const qaRequestSeqRef = useRef<number>(0);
+
+  const resetWorkspaceState = useCallback((resetOpts?: { clearQa?: boolean }) => {
+    setCurrentMeetingId(null);
+    setMeetingTitle(formatDefaultMeetingTitle());
+    setIsRunning(false);
+    setIsSummarizing(false);
+    setTurns([]);
+    setSpeakers([]);
+    setSummaries({ final: null, incremental: null });
+    setActiveSummaryTab("final");
+    setStreamingSummaryText("");
+    setSummaryProgress("");
+    if (resetOpts?.clearQa !== false) {
+      qaRequestSeqRef.current += 1;
+      setQaTurns([]);
+      setQaQuestion("");
+      setQaAnswer("");
+      setQaLoading(false);
+    }
+    setSaveBanner(null);
+    setPipelineError("");
+    setMeters(DEFAULT_METERS);
+  }, []);
 
   const refreshHistoryList = useCallback(async () => {
     const data = await meetingApi.list(30);
@@ -87,6 +124,17 @@ export function useMeetingWorkspace(options?: UseMeetingWorkspaceOptions) {
         data.latest_final_summary || list.find((s) => !s.is_incremental) || null;
       const latestInc =
         data.latest_incremental_summary || list.find((s) => s.is_incremental) || null;
+
+      const isSwitchingMeeting = currentMeetingIdRef.current !== meetingId;
+      if (isSwitchingMeeting) {
+        singleQaAbortRef.current?.abort();
+        singleQaAbortRef.current = null;
+        qaRequestSeqRef.current += 1;
+        setQaTurns([]);
+        setQaQuestion("");
+        setQaAnswer("");
+        setQaLoading(false);
+      }
 
       setCurrentMeetingId(meetingId);
       setMeetingTitle(data.meeting.title);
@@ -138,7 +186,29 @@ export function useMeetingWorkspace(options?: UseMeetingWorkspaceOptions) {
 
   useEffect(() => {
     const unsubscribe = subscribeEvents((msg) => {
+      if (msg.topic === "meeting.title_updated") {
+        const updatedId = msg.payload.meeting_id;
+        const nextTitle = msg.payload.title;
+        if (currentMeetingIdRef.current === updatedId) {
+          setMeetingTitle(nextTitle);
+        }
+        setSaveBanner((prev) =>
+          prev && prev.meetingId === updatedId
+            ? { ...prev, title: nextTitle, autoNaming: false }
+            : prev,
+        );
+        setHistoryList((prev) =>
+          prev.some((item) => item.meeting_id === updatedId)
+            ? prev.map((item) =>
+                item.meeting_id === updatedId ? { ...item, title: nextTitle } : item,
+              )
+            : prev,
+        );
+        return;
+      }
+
       const activeId = currentMeetingIdRef.current;
+      if (!("meeting_id" in msg.payload)) return;
       if (!activeId || msg.payload.meeting_id !== activeId) return;
 
       if (msg.topic === "transcript.turn") {
@@ -204,8 +274,12 @@ export function useMeetingWorkspace(options?: UseMeetingWorkspaceOptions) {
 
   const toggleListening = useCallback(async () => {
     if (!isRunning) {
-      const res = await meetingApi.start(meetingTitle);
+      const effectiveTitle = isDefaultMeetingTitle(meetingTitle)
+        ? formatDefaultMeetingTitle()
+        : meetingTitle.trim();
+      const res = await meetingApi.start(effectiveTitle);
       setCurrentMeetingId(res.meeting.meeting_id);
+      setMeetingTitle(res.meeting.title);
       setTurns([]);
       setSpeakers([]);
       setSummaries({ final: null, incremental: null });
@@ -213,8 +287,13 @@ export function useMeetingWorkspace(options?: UseMeetingWorkspaceOptions) {
       setStreamingSummaryText("");
       setSummaryProgress("");
       setPipelineError("");
+      qaRequestSeqRef.current += 1;
+      singleQaAbortRef.current?.abort();
+      singleQaAbortRef.current = null;
+      setQaTurns([]);
       setQaQuestion("");
       setQaAnswer("");
+      setQaLoading(false);
       setSaveBanner(null);
       setAudioDevices(res.audio_devices || {});
       setIsRunning(true);
@@ -223,6 +302,7 @@ export function useMeetingWorkspace(options?: UseMeetingWorkspaceOptions) {
     }
 
     let stopRes;
+    setIsStopping(true);
     try {
       stopRes = await meetingApi.stop({
         title: meetingTitle,
@@ -233,6 +313,8 @@ export function useMeetingWorkspace(options?: UseMeetingWorkspaceOptions) {
       setMeters(DEFAULT_METERS);
       await refreshHistoryList();
       throw err;
+    } finally {
+      setIsStopping(false);
     }
     setIsRunning(false);
     setMeters(DEFAULT_METERS);
@@ -247,6 +329,7 @@ export function useMeetingWorkspace(options?: UseMeetingWorkspaceOptions) {
       turnCount: turnCnt,
       incCount: incCnt,
       finCount: finCnt,
+      autoNaming: Boolean(stopRes.auto_naming_scheduled),
     });
   }, [currentMeetingId, isRunning, loadMeeting, meetingTitle, refreshHistoryList, turns.length]);
 
@@ -284,28 +367,67 @@ export function useMeetingWorkspace(options?: UseMeetingWorkspaceOptions) {
     [refreshHistoryList],
   );
 
+  const cleanupDeletedMeetings = useCallback(
+    (deletedIds: Set<string>) => {
+      if (currentMeetingIdRef.current && deletedIds.has(currentMeetingIdRef.current)) {
+        summaryAbortRef.current?.abort();
+        summaryAbortRef.current = null;
+        singleQaAbortRef.current?.abort();
+        singleQaAbortRef.current = null;
+        resetWorkspaceState({ clearQa: true });
+      }
+      setSaveBanner((prev) => (prev && deletedIds.has(prev.meetingId) ? null : prev));
+    },
+    [resetWorkspaceState],
+  );
+
   const deleteMeeting = useCallback(
     async (meetingId: string) => {
       await meetingApi.deleteMeeting(meetingId);
-      if (currentMeetingIdRef.current === meetingId) {
-        setCurrentMeetingId(null);
-        setMeetingTitle("腾讯会议纪要");
-        setIsRunning(false);
-        setTurns([]);
-        setSpeakers([]);
-        setSummaries({ final: null, incremental: null });
-        setStreamingSummaryText("");
-        setSummaryProgress("");
-        setQaQuestion("");
-        setQaAnswer("");
-        setSaveBanner(null);
-        setPipelineError("");
-        setMeters(DEFAULT_METERS);
-      }
-      setSaveBanner((prev) => (prev && prev.meetingId === meetingId ? null : prev));
+      cleanupDeletedMeetings(new Set([meetingId]));
       await refreshHistoryList();
     },
-    [refreshHistoryList],
+    [cleanupDeletedMeetings, refreshHistoryList],
+  );
+
+  const deleteMeetings = useCallback(
+    async (meetingIds: string[]) => {
+      const uniqueIds = Array.from(new Set(meetingIds.filter(Boolean)));
+      if (uniqueIds.length === 0) {
+        return { deletedIds: [] as string[], failedCount: 0 };
+      }
+      const results = await Promise.allSettled(
+        uniqueIds.map((id) => meetingApi.deleteMeeting(id).then(() => id)),
+      );
+      const deletedIds = results
+        .filter((r): r is PromiseFulfilledResult<string> => r.status === "fulfilled")
+        .map((r) => r.value);
+      const failedCount = uniqueIds.length - deletedIds.length;
+      if (deletedIds.length > 0) {
+        cleanupDeletedMeetings(new Set(deletedIds));
+        await refreshHistoryList();
+      }
+      return { deletedIds, failedCount };
+    },
+    [cleanupDeletedMeetings, refreshHistoryList],
+  );
+
+  const closeCurrentMeeting = useCallback(
+    (closeOpts?: { preserveQa?: boolean }) => {
+      if (isRunning) {
+        return false;
+      }
+      summaryAbortRef.current?.abort();
+      summaryAbortRef.current = null;
+      const clearQa = !closeOpts?.preserveQa;
+      if (clearQa) {
+        singleQaAbortRef.current?.abort();
+        singleQaAbortRef.current = null;
+      }
+      resetWorkspaceState({ clearQa });
+      return true;
+    },
+    [isRunning, resetWorkspaceState],
   );
 
   const importMeetings = useCallback(
@@ -339,6 +461,9 @@ export function useMeetingWorkspace(options?: UseMeetingWorkspaceOptions) {
       setStreamingSummaryText("");
       setSummaryProgress("正在准备分章节深度纪要，按章节流式输出中...");
       let accumulated = "";
+      summaryAbortRef.current?.abort();
+      const controller = new AbortController();
+      summaryAbortRef.current = controller;
 
       try {
         await streamSseEvents<SummarizeStreamEvent>(
@@ -363,8 +488,12 @@ export function useMeetingWorkspace(options?: UseMeetingWorkspaceOptions) {
               throw new Error(payload.error || "未知流式生成错误");
             }
           },
+          controller.signal,
         );
       } catch (err) {
+        if (controller.signal.aborted) {
+          return;
+        }
         const message = (err as Error).message;
         const notice = accumulated
           ? `${accumulated}\n\n[生成中断：${message}]`
@@ -385,9 +514,14 @@ export function useMeetingWorkspace(options?: UseMeetingWorkspaceOptions) {
         );
         setSummaryProgress(`生成失败：${message}`);
       } finally {
+        if (summaryAbortRef.current === controller) {
+          summaryAbortRef.current = null;
+        }
         setIsSummarizing(false);
         setStreamingSummaryText("");
-        refreshHistoryList().catch(() => {});
+        if (!controller.signal.aborted) {
+          refreshHistoryList().catch(() => {});
+        }
       }
     },
     [currentMeetingId, isSummarizing, refreshHistoryList],
@@ -401,16 +535,72 @@ export function useMeetingWorkspace(options?: UseMeetingWorkspaceOptions) {
         preferKind?: PreferSummaryKind;
         sourceOverrides?: Record<string, MergedSourceKind>;
         singleSourceKind?: SingleQaSourceKind;
+        mode?: QaMode;
       },
     ) => {
       const q = question.trim();
       const mergedMeetingIds = options?.mergedMeetingIds;
       const useMerged = Boolean(mergedMeetingIds && mergedMeetingIds.length > 0);
       if (!q || (!useMerged && !currentMeetingId)) return;
+
+      const effectiveMode: QaMode = options?.mode ?? qaModeRef.current;
+      const scopeKey = useMerged
+        ? `merged:${[...(mergedMeetingIds || [])].sort().join(",")}`
+        : `single:${currentMeetingId}`;
+      const priorTurns =
+        effectiveMode === "followup"
+          ? qaTurnsRef.current.filter((t) => !t.scopeKey || t.scopeKey === scopeKey)
+          : [];
+      const historyPayload: QaHistoryMessage[] =
+        effectiveMode === "followup"
+          ? priorTurns
+              .filter((t) => t.status === "done" && Boolean(t.answer.trim()))
+              .flatMap((t) => [
+                { role: "user" as const, content: t.question },
+                { role: "assistant" as const, content: t.answer },
+              ])
+          : [];
+
+      const sourceLabel = useMerged
+        ? "跨会议合并"
+        : options?.singleSourceKind === "final"
+          ? "完整纪要"
+          : options?.singleSourceKind === "incremental"
+            ? "增量纪要"
+            : "逐字稿";
+
+      const turnId = `qa_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+      const newTurn: QaConversationTurn = {
+        id: turnId,
+        question: q,
+        answer: "思考中...",
+        status: "streaming",
+        sourceLabel,
+        scopeKey,
+      };
+      const nextTurns = effectiveMode === "followup" ? [...priorTurns, newTurn] : [newTurn];
+
+      qaRequestSeqRef.current += 1;
+      const reqSeq = qaRequestSeqRef.current;
+
       setQaLoading(true);
+      setQaTurns(nextTurns);
       setQaQuestion(q);
       setQaAnswer("思考中...");
+
+      const updateActiveTurn = (patch: Partial<QaConversationTurn>) => {
+        if (qaRequestSeqRef.current !== reqSeq) return;
+        setQaTurns((prev) => prev.map((t) => (t.id === turnId ? { ...t, ...patch } : t)));
+      };
+
       let collected = "";
+      let streamError = "";
+      let singleController: AbortController | null = null;
+      if (!useMerged) {
+        singleQaAbortRef.current?.abort();
+        singleController = new AbortController();
+        singleQaAbortRef.current = singleController;
+      }
       try {
         const endpoint = useMerged
           ? "/api/meetings/merged/qa/stream"
@@ -421,32 +611,66 @@ export function useMeetingWorkspace(options?: UseMeetingWorkspaceOptions) {
               question: q,
               prefer_kind: options?.preferKind || "auto",
               source_overrides: options?.sourceOverrides || {},
+              history: historyPayload,
             }
-          : { question: q, source_kind: options?.singleSourceKind || "turns" };
+          : {
+              question: q,
+              source_kind: options?.singleSourceKind || "turns",
+              history: historyPayload,
+            };
         await streamSseEvents<QaStreamEvent>(
           endpoint,
           payloadBody,
           (payload) => {
+            if (qaRequestSeqRef.current !== reqSeq) return;
             if (payload.delta) {
               collected += payload.delta;
               setQaAnswer(collected);
+              updateActiveTurn({ answer: collected, status: "streaming" });
             } else if (payload.error) {
-              setQaAnswer(`追问失败: ${payload.error}`);
+              streamError = payload.error;
+              const errMsg = `追问失败: ${payload.error}`;
+              setQaAnswer(errMsg);
+              updateActiveTurn({ answer: errMsg, status: "error" });
             }
           },
+          singleController?.signal,
         );
+        if (qaRequestSeqRef.current === reqSeq && !streamError) {
+          const finalText = collected || "未返回有效回答。";
+          setQaAnswer(finalText);
+          updateActiveTurn({
+            answer: finalText,
+            status: collected ? "done" : "error",
+          });
+        }
       } catch (err) {
-        setQaAnswer(`追问失败: ${(err as Error).message}`);
+        if (singleController?.signal.aborted || qaRequestSeqRef.current !== reqSeq) {
+          return;
+        }
+        const errMsg = `追问失败: ${(err as Error).message}`;
+        setQaAnswer(errMsg);
+        updateActiveTurn({ answer: errMsg, status: "error" });
       } finally {
-        setQaLoading(false);
+        if (singleController && singleQaAbortRef.current === singleController) {
+          singleQaAbortRef.current = null;
+        }
+        if (qaRequestSeqRef.current === reqSeq) {
+          setQaLoading(false);
+        }
       }
     },
     [currentMeetingId],
   );
 
   const clearQaAnswer = useCallback(() => {
+    qaRequestSeqRef.current += 1;
+    singleQaAbortRef.current?.abort();
+    singleQaAbortRef.current = null;
+    setQaTurns([]);
     setQaQuestion("");
     setQaAnswer("");
+    setQaLoading(false);
   }, []);
 
   const activeSummaryMarkdown =
@@ -460,6 +684,7 @@ export function useMeetingWorkspace(options?: UseMeetingWorkspaceOptions) {
     setMeetingTitle,
     commitTitleChange,
     isRunning,
+    isStopping,
     isSummarizing,
     turns,
     speakers,
@@ -471,6 +696,9 @@ export function useMeetingWorkspace(options?: UseMeetingWorkspaceOptions) {
     activeSummaryMarkdown,
     summaryProgress,
     setSummaryProgress,
+    qaMode,
+    setQaMode,
+    qaTurns,
     qaQuestion,
     qaAnswer,
     qaLoading,
@@ -485,8 +713,10 @@ export function useMeetingWorkspace(options?: UseMeetingWorkspaceOptions) {
     setSaveBanner,
     refreshHistoryList,
     loadMeeting,
+    closeCurrentMeeting,
     renameMeeting,
     deleteMeeting,
+    deleteMeetings,
     importMeetings,
     toggleListening,
     runSummary,

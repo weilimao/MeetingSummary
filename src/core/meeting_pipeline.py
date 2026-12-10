@@ -11,6 +11,7 @@ import time
 from typing import Callable, Optional
 import uuid
 
+from src.core.meeting_naming import resolve_start_meeting_title
 from src.core.speaker_manager import SpeakerManager
 from src.core.speaker_splitter import SpeakerChangeSplitter
 from src.core.speech_gate import SileroSpeechGate, is_meaningful_transcript
@@ -24,6 +25,7 @@ from src.shared.models import (
     AudioChunk,
     MeetingSession,
     MeetingStatus,
+    MeetingSummary,
     SpeechSegment,
     TranscriptTurn,
 )
@@ -74,7 +76,7 @@ class MeetingPipeline:
         }
         self._last_level_emit_ts = 0.0
         self._tap_lock = threading.Lock()
-        self._chunk_tap: Optional[Callable[[AudioChunk], None]] = None
+        self._chunk_taps: dict[str, Callable[[AudioChunk], None]] = {}
 
     @property
     def active_session(self) -> Optional[MeetingSession]:
@@ -98,14 +100,26 @@ class MeetingPipeline:
             return bool(self._config.audio.enable_mic)
         return bool(self._config.audio.enable_loopback)
 
-    def set_chunk_tap(self, tap: Optional[Callable[[AudioChunk], None]]) -> None:
-        """Register or clear a passive chunk observer used by on-demand voice Q&A."""
+    def add_chunk_tap(self, key: str, tap: Callable[[AudioChunk], None]) -> None:
+        """Register a named passive audio chunk observer without overwriting other taps."""
         with self._tap_lock:
-            self._chunk_tap = tap
+            self._chunk_taps[key] = tap
+
+    def remove_chunk_tap(self, key: str) -> None:
+        """Remove a named passive audio chunk observer if present."""
+        with self._tap_lock:
+            self._chunk_taps.pop(key, None)
+
+    def set_chunk_tap(self, tap: Optional[Callable[[AudioChunk], None]]) -> None:
+        """Register or clear the default passive chunk observer used by on-demand voice Q&A."""
+        if tap is None:
+            self.remove_chunk_tap("default")
+        else:
+            self.add_chunk_tap("default", tap)
 
     async def start_meeting(
         self,
-        title: str = "腾讯会议记录",
+        title: str = "",
         external_meeting_code: Optional[str] = None,
     ) -> MeetingSession:
         """Start capturing audio and running real-time transcription + attribution."""
@@ -118,7 +132,7 @@ class MeetingPipeline:
             meeting_id = f"mtg_{uuid.uuid4().hex[:10]}"
             session = MeetingSession(
                 meeting_id=meeting_id,
-                title=title.strip() or "腾讯会议记录",
+                title=resolve_start_meeting_title(title),
                 status=MeetingStatus.RUNNING,
                 started_at=datetime.now(timezone.utc).isoformat(),
                 external_meeting_code=external_meeting_code,
@@ -200,6 +214,8 @@ class MeetingPipeline:
         if self._worker_thread is not None:
             await asyncio.to_thread(self._worker_thread.join, 15.0)
             self._worker_thread = None
+
+        await self._flush_final_incremental_summary(session.meeting_id)
 
         ended_at = datetime.now(timezone.utc).isoformat()
         session.status = MeetingStatus.ENDED
@@ -345,8 +361,8 @@ class MeetingPipeline:
         if chunk.channel == AudioChannel.REMOTE_LOOPBACK and not self._config.audio.enable_loopback:
             return
         with self._tap_lock:
-            tap = self._chunk_tap
-        if tap is not None:
+            taps = list(self._chunk_taps.values())
+        for tap in taps:
             try:
                 tap(chunk)
             except Exception:
@@ -422,6 +438,49 @@ class MeetingPipeline:
         except asyncio.CancelledError:
             return
 
+    async def _run_incremental_summary_once(self, meeting_id: str) -> Optional[MeetingSummary]:
+        """Run incremental summarization once and publish update event when content changes."""
+        summary = await self._summarizer.generate_incremental(meeting_id)
+        changed = summary.content_markdown != self._last_summary_text
+        self._last_summary_text = summary.content_markdown
+        self._last_summary_time = time.monotonic()
+        self._turns_since_last_summary = 0
+        if changed:
+            await self._event_bus.publish(
+                "summary.updated",
+                {
+                    "meeting_id": meeting_id,
+                    "is_incremental": True,
+                    "content_markdown": summary.content_markdown,
+                    "model_used": summary.model_used,
+                    "provider_used": summary.provider_used,
+                    "turn_count_covered": summary.turn_count_covered,
+                },
+            )
+        return summary
+
+    async def _flush_final_incremental_summary(self, meeting_id: str) -> None:
+        """Run one final incremental summary upon stopping when enabled and turns exist."""
+        if not self._config.llm.enable_incremental_summary:
+            return
+        profile = self._config.get_active_llm_profile()
+        if not profile.api_key.strip():
+            return
+        turns = self._repo.list_turns(meeting_id)
+        if not any(t.text.strip() for t in turns):
+            return
+        try:
+            await self._run_incremental_summary_once(meeting_id)
+        except Exception as exc:
+            logger.exception("Final incremental summary failed on stop for meeting=%s", meeting_id)
+            await self._event_bus.publish(
+                "pipeline.error",
+                {
+                    "meeting_id": meeting_id,
+                    "message": f"结束监听时最后一次增量纪要生成失败: {exc}",
+                },
+            )
+
     async def _auto_summary_loop(self, meeting_id: str) -> None:
         interval = max(15, self._config.llm.summary_interval_seconds)
         min_turns = max(1, self._config.llm.summary_min_new_turns)
@@ -430,6 +489,8 @@ class MeetingPipeline:
                 await asyncio.sleep(5)
                 if self._active_session is None or self._active_session.meeting_id != meeting_id:
                     break
+                if not self._config.llm.enable_incremental_summary:
+                    continue
                 elapsed = time.monotonic() - self._last_summary_time
                 if elapsed < interval or self._turns_since_last_summary < min_turns:
                     continue
@@ -439,23 +500,7 @@ class MeetingPipeline:
                     continue
 
                 try:
-                    summary = await self._summarizer.generate_incremental(meeting_id)
-                    changed = summary.content_markdown != self._last_summary_text
-                    self._last_summary_text = summary.content_markdown
-                    self._last_summary_time = time.monotonic()
-                    self._turns_since_last_summary = 0
-                    if changed:
-                        await self._event_bus.publish(
-                            "summary.updated",
-                            {
-                                "meeting_id": meeting_id,
-                                "is_incremental": True,
-                                "content_markdown": summary.content_markdown,
-                                "model_used": summary.model_used,
-                                "provider_used": summary.provider_used,
-                                "turn_count_covered": summary.turn_count_covered,
-                            },
-                        )
+                    await self._run_incremental_summary_once(meeting_id)
                 except Exception:
                     logger.exception("Incremental auto-summary failed for meeting=%s", meeting_id)
         except asyncio.CancelledError:

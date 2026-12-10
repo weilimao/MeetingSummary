@@ -18,6 +18,9 @@ STREAM_TOPICS = (
     "audio.level",
     "audio.channels",
     "pipeline.error",
+    "quick_answer.status",
+    "quick_answer.level",
+    "quick_answer.transcript",
 )
 
 

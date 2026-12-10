@@ -1,13 +1,16 @@
 import type {
   AppConfigPayload,
   ASRProviderName,
+  DownloadProgressInfo,
   LLMProviderName,
   RegisteredVoiceprint,
   RuntimeMode,
+  StorageLocationUpdateResult,
 } from "../../types/config";
 import type { DetailLevel } from "../../types/meeting";
 import { HardwareAsrCard } from "./HardwareAsrCard";
 import { LlmSettingsCard } from "./LlmSettingsCard";
+import { StorageLocationCard } from "./StorageLocationCard";
 import { VoiceprintCard } from "./VoiceprintCard";
 
 interface SettingsPanelProps {
@@ -16,6 +19,10 @@ interface SettingsPanelProps {
   summaryDetailLevel: DetailLevel;
   modelsStatusNote: string;
   modelDownloading: boolean;
+  modelProgress?: DownloadProgressInfo | null;
+  gpuModelsStatusNote?: string;
+  gpuModelDownloading?: boolean;
+  gpuModelProgress?: DownloadProgressInfo | null;
   onSaveLlm: (payload: {
     profile_name: string;
     provider: LLMProviderName;
@@ -30,6 +37,8 @@ interface SettingsPanelProps {
   onSwitchRuntimeMode: (mode: RuntimeMode) => Promise<void>;
   onUpdatePowerThreads: (threads: number) => Promise<void>;
   onDownloadModels: () => Promise<void>;
+  onDownloadGpuModels?: () => Promise<void>;
+  onOpenGpuSetup?: () => void;
   onSaveAsr: (payload: {
     provider: ASRProviderName;
     device: string;
@@ -46,37 +55,63 @@ interface SettingsPanelProps {
     voiceprint: RegisteredVoiceprint;
   }>;
   onDeleteVoiceprint: (speakerId: string) => Promise<void>;
+  onUpdateStorageLocation?: (payload: {
+    data_dir: string;
+    migrate_existing: boolean;
+    reset_to_default?: boolean;
+  }) => Promise<StorageLocationUpdateResult>;
+  onStorageChanged?: (res: StorageLocationUpdateResult) => Promise<void> | void;
 }
 
 export function SettingsPanel(props: SettingsPanelProps) {
   return (
     <div className="page-scroll-container">
-      <div className="settings-grid">
-        <LlmSettingsCard
-          config={props.config}
-          summaryDetailLevel={props.summaryDetailLevel}
-          onSaveLlm={props.onSaveLlm}
-          onTestLlm={props.onTestLlm}
-          onRevealLlmKey={props.onRevealLlmKey}
-        />
+      <div className="settings-page">
+        <div className="settings-columns">
+          <div className="settings-column">
+            <LlmSettingsCard
+              config={props.config}
+              summaryDetailLevel={props.summaryDetailLevel}
+              onSaveLlm={props.onSaveLlm}
+              onTestLlm={props.onTestLlm}
+              onRevealLlmKey={props.onRevealLlmKey}
+            />
 
-        <HardwareAsrCard
-          config={props.config}
-          modelsStatusNote={props.modelsStatusNote}
-          modelDownloading={props.modelDownloading}
-          onSwitchRuntimeMode={props.onSwitchRuntimeMode}
-          onUpdatePowerThreads={props.onUpdatePowerThreads}
-          onDownloadModels={props.onDownloadModels}
-          onSaveAsr={props.onSaveAsr}
-        />
+            <VoiceprintCard
+              config={props.config}
+              voiceprints={props.voiceprints}
+              onUpdateSpeakerSettings={props.onUpdateSpeakerSettings}
+              onEnrollVoiceprint={props.onEnrollVoiceprint}
+              onDeleteVoiceprint={props.onDeleteVoiceprint}
+            />
+          </div>
 
-        <VoiceprintCard
-          config={props.config}
-          voiceprints={props.voiceprints}
-          onUpdateSpeakerSettings={props.onUpdateSpeakerSettings}
-          onEnrollVoiceprint={props.onEnrollVoiceprint}
-          onDeleteVoiceprint={props.onDeleteVoiceprint}
-        />
+          <div className="settings-column">
+            <HardwareAsrCard
+              config={props.config}
+              modelsStatusNote={props.modelsStatusNote}
+              modelDownloading={props.modelDownloading}
+              modelProgress={props.modelProgress}
+              gpuModelsStatusNote={props.gpuModelsStatusNote}
+              gpuModelDownloading={props.gpuModelDownloading}
+              gpuModelProgress={props.gpuModelProgress}
+              onSwitchRuntimeMode={props.onSwitchRuntimeMode}
+              onUpdatePowerThreads={props.onUpdatePowerThreads}
+              onDownloadModels={props.onDownloadModels}
+              onDownloadGpuModels={props.onDownloadGpuModels}
+              onOpenGpuSetup={props.onOpenGpuSetup}
+              onSaveAsr={props.onSaveAsr}
+            />
+
+            {props.onUpdateStorageLocation && (
+              <StorageLocationCard
+                config={props.config}
+                onUpdateStorageLocation={props.onUpdateStorageLocation}
+                onStorageChanged={props.onStorageChanged}
+              />
+            )}
+          </div>
+        </div>
       </div>
     </div>
   );

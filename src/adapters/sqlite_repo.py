@@ -471,9 +471,23 @@ class SqliteStorageRepo:
             conn.commit()
             return cur.rowcount > 0
 
+    def checkpoint(self) -> None:
+        """Flush WAL frames into the main SQLite database file before backup or migration."""
+        with self._lock:
+            if self._conn is not None:
+                try:
+                    self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
+                    self._conn.commit()
+                except sqlite3.Error:
+                    pass
+
     def close(self) -> None:
         with self._lock:
             if self._conn is not None:
+                try:
+                    self._conn.execute("PRAGMA wal_checkpoint(TRUNCATE);")
+                except sqlite3.Error:
+                    pass
                 self._conn.close()
                 self._conn = None
 

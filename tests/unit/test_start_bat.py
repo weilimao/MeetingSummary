@@ -114,7 +114,7 @@ def test_start_bat_valid_python_branch(sandbox_dir: Path) -> None:
     combined_output = f"{result.stdout}\n{result.stderr}"
 
     assert result.returncode == 0, combined_output
-    assert "启动腾讯会议 AI 纪要助手: http://127.0.0.1:8765" in result.stdout
+    assert "启动 AI 会议笔记（通用会议纪要助手）: http://127.0.0.1:8765" in result.stdout
     assert "MOCK_BROWSER_OPEN" in result.stdout
     assert f"MOCK_CWD={nested_dir}".lower() in result.stdout.lower()
     assert "MOCK_ARG=main.py" in result.stdout

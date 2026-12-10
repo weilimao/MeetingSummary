@@ -7,6 +7,6 @@ if not exist "%PYTHON%" (
   pause
   exit /b 1
 )
-echo 启动腾讯会议 AI 纪要助手: http://127.0.0.1:8765
+echo 启动 AI 会议笔记（通用会议纪要助手）: http://127.0.0.1:8765
 start "" http://127.0.0.1:8765
 "%PYTHON%" main.py

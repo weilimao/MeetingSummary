@@ -2,10 +2,11 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+import asyncio
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Optional
+from typing import Coroutine, Optional
 
 from src.adapters.asr_funasr import FunASREngine
 from src.adapters.asr_openai import OpenAICompatibleASREngine
@@ -16,9 +17,11 @@ from src.adapters.sqlite_repo import SqliteStorageRepo
 from src.adapters.tmeet_bridge import TmeetBridge
 from src.core.audio_capture import WindowsDualAudioSource
 from src.core.incremental_summarizer import IncrementalPromptConfig
+from src.core.mcp_service import MeetingMcpService
 from src.core.meeting_exporter import save_meeting_archive
 from src.core.meeting_pipeline import MeetingPipeline
 from src.core.qa_voice_recorder import QaVoiceRecorder
+from src.core.quick_answer import QuickAnswerListener
 from src.core.speaker_manager import SpeakerManager
 from src.core.speaker_splitter import SpeakerChangeSplitter
 from src.core.speech_gate import SileroSpeechGate
@@ -33,6 +36,7 @@ from src.shared.interfaces import (
     SpeakerEmbeddingEngine,
     StorageRepo,
 )
+from src.shared.gpu_installer import GpuModelDownloadManager
 from src.shared.model_manager import ModelDownloadManager
 
 
@@ -99,10 +103,14 @@ class AppContainer:
     speech_gate: Optional[SileroSpeechGate]
     speaker_splitter: Optional[SpeakerChangeSplitter]
     summarizer: MeetingSummarizer
+    mcp_service: MeetingMcpService
     pipeline: MeetingPipeline
     qa_voice_recorder: QaVoiceRecorder
+    quick_answer_listener: QuickAnswerListener
     tmeet_bridge: TmeetBridge
     model_downloader: ModelDownloadManager
+    gpu_model_downloader: GpuModelDownloadManager = field(default_factory=GpuModelDownloadManager)
+    _background_tasks: set[asyncio.Task] = field(default_factory=set, repr=False)
 
     @classmethod
     def create(
@@ -115,6 +123,7 @@ class AppContainer:
         embedding_engine: Optional[SpeakerEmbeddingEngine] = None,
         llm_provider: Optional[LLMProvider] = None,
         speech_gate: Optional[SileroSpeechGate] = None,
+        event_bus: Optional[EventBus] = None,
     ) -> "AppContainer":
         """Build full dependency graph, allowing test doubles to be injected cleanly."""
         cfg = config or load_config(config_path)
@@ -130,7 +139,7 @@ class AppContainer:
                 if turns or summaries:
                     save_meeting_archive(cfg.storage.export_dir, stale, turns, summaries)
 
-        bus = EventBus()
+        bus = event_bus or EventBus()
         src = audio_source or WindowsDualAudioSource(cfg.audio)
         vad = DualChannelVadSegmenter(cfg.audio)
         asr = asr_engine or build_asr_engine(cfg)
@@ -157,6 +166,21 @@ class AppContainer:
             speech_gate=gate,
             speaker_splitter=splitter,
         )
+        mcp_service = MeetingMcpService(
+            repo=storage,
+            summarizer=summarizer,
+            export_dir=cfg.storage.export_dir,
+            active_session_getter=lambda: pipeline.active_session,
+            summary_updated_publisher=lambda payload: bus.publish("summary.updated", payload),
+        )
+        qa_voice_recorder = QaVoiceRecorder(target_sample_rate=cfg.audio.target_sample_rate)
+        quick_answer_listener = QuickAnswerListener(
+            config=cfg,
+            asr_engine=asr,
+            event_bus=bus,
+            pipeline=pipeline,
+            speech_gate=gate,
+        )
         return cls(
             config=cfg,
             config_path=config_path,
@@ -170,10 +194,13 @@ class AppContainer:
             speech_gate=gate,
             speaker_splitter=splitter,
             summarizer=summarizer,
+            mcp_service=mcp_service,
             pipeline=pipeline,
-            qa_voice_recorder=QaVoiceRecorder(target_sample_rate=cfg.audio.target_sample_rate),
+            qa_voice_recorder=qa_voice_recorder,
+            quick_answer_listener=quick_answer_listener,
             tmeet_bridge=TmeetBridge(),
             model_downloader=ModelDownloadManager(),
+            gpu_model_downloader=GpuModelDownloadManager(),
         )
 
     def apply_runtime_mode(self, mode: str) -> None:
@@ -203,6 +230,7 @@ class AppContainer:
         new_asr = build_asr_engine(self.config)
         self.asr_engine = new_asr
         self.pipeline.set_asr_engine(new_asr)
+        self.quick_answer_listener.set_asr_engine(new_asr)
         new_emb = build_embedding_engine(self.config)
         self.embedding_engine = new_emb
         self.speaker_manager.set_embedding_engine(new_emb)
@@ -210,6 +238,7 @@ class AppContainer:
         self.speech_gate = new_gate
         self.speaker_manager.set_speech_gate(new_gate)
         self.pipeline.set_speech_gate(new_gate)
+        self.quick_answer_listener.set_speech_gate(new_gate)
         new_splitter = build_speaker_splitter(self.config, new_emb, new_gate)
         self.speaker_splitter = new_splitter
         self.pipeline.set_speaker_splitter(new_splitter)
@@ -217,13 +246,38 @@ class AppContainer:
     def persist_config(self) -> Path:
         return save_config(self.config, self.config_path)
 
+    def spawn_background_task(self, coro: Coroutine) -> asyncio.Task:
+        """Track an async background task so it is cleanly cancelled on container shutdown."""
+        task = asyncio.create_task(coro)
+        self._background_tasks.add(task)
+        task.add_done_callback(self._background_tasks.discard)
+        return task
+
     async def shutdown(self) -> None:
-        """Stop active meeting pipeline and close database connections."""
+        """Stop active meeting pipeline, cancel background tasks, and close DB connections."""
         if self.qa_voice_recorder.is_recording:
             try:
                 self.qa_voice_recorder.cancel()
             except Exception:
                 pass
+        if self._background_tasks:
+            pending = list(self._background_tasks)
+            for task in pending:
+                task.cancel()
+            await asyncio.gather(*pending, return_exceptions=True)
+            self._background_tasks.clear()
+        if self.quick_answer_listener.is_listening:
+            try:
+                await self.quick_answer_listener.stop()
+            except Exception:
+                pass
         if self.pipeline.active_session is not None:
             await self.pipeline.stop_meeting()
         self.repo.close()
+
+    def rebuild_for_data_directory(self) -> "AppContainer":
+        """Create a fresh AppContainer bound to the newly configured data root, keeping EventBus."""
+        return AppContainer.create(
+            config_path=self.config_path,
+            event_bus=self.event_bus,
+        )

@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import asdict
 from datetime import datetime, timezone
 import json
+import logging
 from typing import Literal, Optional
 from urllib.parse import quote
 from fastapi import APIRouter, Body, HTTPException, Request
@@ -12,6 +13,7 @@ from fastapi.responses import PlainTextResponse, StreamingResponse
 from pydantic import BaseModel, Field
 
 from src.api.container import AppContainer
+from src.api.qa_schemas import QaHistoryTurn
 from src.core.meeting_exporter import (
     build_export_filename,
     build_meeting_markdown,
@@ -19,11 +21,14 @@ from src.core.meeting_exporter import (
     save_meeting_archive,
     split_latest_summaries,
 )
+from src.core.meeting_naming import is_default_meeting_title
 from src.shared.models import MeetingSession, MeetingStatus
+
+logger = logging.getLogger(__name__)
 
 
 class StartMeetingRequest(BaseModel):
-    title: str = Field(default="腾讯会议记录", max_length=120)
+    title: str = Field(default="", max_length=120)
     external_meeting_code: Optional[str] = Field(default=None, max_length=32)
 
 
@@ -51,6 +56,7 @@ class SummarizeRequest(BaseModel):
 class AskQuestionRequest(BaseModel):
     question: str = Field(min_length=1, max_length=1000)
     source_kind: Literal["turns", "final", "incremental"] = "turns"
+    history: list[QaHistoryTurn] = Field(default_factory=list, max_length=40)
 
 
 def _get_container(request: Request) -> AppContainer:
@@ -87,6 +93,53 @@ def _reconcile_if_orphaned(c: AppContainer, meeting: MeetingSession) -> bool:
         meeting.ended_at = ended_at
         _sync_archive_if_needed(c, meeting)
     return is_live
+
+
+async def _auto_name_meeting_after_stop(
+    c: AppContainer,
+    meeting_id: str,
+    original_title: str,
+) -> None:
+    """Summarize ended meeting content to generate a descriptive title without blocking /stop."""
+    try:
+        generated = await c.summarizer.generate_meeting_title(meeting_id)
+        if not generated:
+            return
+        current = c.repo.get_meeting(meeting_id)
+        if current is None:
+            return
+        # Guard against overwriting a user-customized rename submitted while AI naming was running.
+        if current.title != original_title and not is_default_meeting_title(current.title):
+            return
+        if not c.repo.update_meeting_title(meeting_id, generated):
+            return
+        updated = c.repo.get_meeting(meeting_id)
+        if updated is not None and updated.status == MeetingStatus.ENDED:
+            _sync_archive_if_needed(c, updated)
+        await c.event_bus.publish(
+            "meeting.title_updated",
+            {
+                "meeting_id": meeting_id,
+                "title": generated,
+                "source": "ai_auto",
+            },
+        )
+    except Exception:
+        logger.warning("Auto-naming failed for meeting=%s", meeting_id, exc_info=True)
+
+
+def _should_schedule_auto_naming(
+    c: AppContainer,
+    session: MeetingSession,
+    turns: list,
+) -> bool:
+    """Return True when ended meeting has default title, non-empty speech, and configured LLM key."""
+    if not is_default_meeting_title(session.title):
+        return False
+    if not any(getattr(t, "text", "").strip() for t in turns):
+        return False
+    profile = c.config.get_active_llm_profile()
+    return bool(profile.api_key.strip())
 
 
 def create_meeting_router() -> APIRouter:
@@ -149,7 +202,14 @@ def create_meeting_router() -> APIRouter:
         active = c.pipeline.active_session
         if active is not None and body is not None and body.title is not None:
             cleaned_title = body.title.strip()
-            if cleaned_title and cleaned_title != active.title:
+            if (
+                cleaned_title
+                and cleaned_title != active.title
+                and not (
+                    is_default_meeting_title(cleaned_title)
+                    and not is_default_meeting_title(active.title)
+                )
+            ):
                 active.title = cleaned_title
                 c.repo.update_meeting_title(active.meeting_id, cleaned_title)
 
@@ -159,7 +219,14 @@ def create_meeting_router() -> APIRouter:
             if orphaned is not None:
                 if body.title is not None:
                     cleaned_title = body.title.strip()
-                    if cleaned_title and cleaned_title != orphaned.title:
+                    if (
+                        cleaned_title
+                        and cleaned_title != orphaned.title
+                        and not (
+                            is_default_meeting_title(cleaned_title)
+                            and not is_default_meeting_title(orphaned.title)
+                        )
+                    ):
                         orphaned.title = cleaned_title
                         c.repo.update_meeting_title(orphaned.meeting_id, cleaned_title)
                 _reconcile_if_orphaned(c, orphaned)
@@ -172,6 +239,12 @@ def create_meeting_router() -> APIRouter:
         archive_path = _sync_archive_if_needed(c, session)
         inc_count = sum(1 for s in summaries if s.is_incremental)
         final_count = sum(1 for s in summaries if not s.is_incremental)
+        auto_naming_scheduled = False
+        if _should_schedule_auto_naming(c, session, turns):
+            auto_naming_scheduled = True
+            c.spawn_background_task(
+                _auto_name_meeting_after_stop(c, session.meeting_id, session.title)
+            )
         return {
             "meeting": asdict(session),
             "saved": True,
@@ -179,6 +252,7 @@ def create_meeting_router() -> APIRouter:
             "incremental_summary_count": inc_count,
             "final_summary_count": final_count,
             "archive_path": archive_path,
+            "auto_naming_scheduled": auto_naming_scheduled,
         }
 
     @router.put("/{meeting_id}/title")
@@ -329,6 +403,11 @@ def create_meeting_router() -> APIRouter:
         meeting = c.repo.get_meeting(meeting_id)
         if meeting is None:
             raise HTTPException(status_code=404, detail="会议记录不存在")
+        if body.incremental and not c.config.llm.enable_incremental_summary:
+            raise HTTPException(
+                status_code=400,
+                detail="增量生成会议纪要开关已关闭，请先开启后再生成。",
+            )
         try:
             if body.incremental:
                 summary = await c.summarizer.generate_incremental(meeting_id)
@@ -390,6 +469,7 @@ def create_meeting_router() -> APIRouter:
                     meeting_id,
                     body.question,
                     source_kind=body.source_kind,
+                    history=body.history,
                 ):
                     yield f"data: {json.dumps({'delta': delta}, ensure_ascii=False)}\n\n"
                 yield "data: {\"done\": true}\n\n"

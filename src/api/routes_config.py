@@ -5,17 +5,40 @@ from __future__ import annotations
 import asyncio
 from dataclasses import asdict
 import importlib.util
+import os
+from pathlib import Path
+import subprocess
+import sys
 from typing import Literal, Optional
-from fastapi import APIRouter, BackgroundTasks, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
 from src.api.container import AppContainer
+from src.api.routes_mcp import normalize_mcp_path
 from src.core.audio_capture import list_wasapi_devices, record_default_mic_sample
+from src.core.mcp_service import MeetingMcpService
+from src.core.storage_migrator import migrate_data_directory, validate_target_directory
 from src.core.summarizer import create_llm_provider
 from src.core.summary_sections import DETAIL_PROFILES
 from src.shared.config import LLMProfileConfig
+from src.shared.gpu_installer import (
+    build_gpu_install_commands,
+    build_gpu_install_script,
+    inspect_gpu_models,
+    probe_nvidia_hardware,
+)
 from src.shared.languages import get_language_preset, list_language_presets
 from src.shared.model_manager import inspect_local_models
+from src.shared.paths import (
+    ENV_DATA_DIR,
+    get_bundle_root,
+    get_data_root,
+    get_default_data_root,
+    is_frozen,
+    load_custom_data_dir,
+    resolve_config_path,
+    save_custom_data_dir,
+)
 
 
 class UpdateLLMProfileRequest(BaseModel):
@@ -31,7 +54,8 @@ class UpdateLLMProfileRequest(BaseModel):
 
 
 class UpdateSummaryConfigRequest(BaseModel):
-    summary_detail_level: Literal["compact", "standard", "detailed", "exhaustive"]
+    summary_detail_level: Optional[Literal["compact", "standard", "detailed", "exhaustive"]] = None
+    enable_incremental_summary: Optional[bool] = None
 
 
 class UpdateASRConfigRequest(BaseModel):
@@ -73,9 +97,54 @@ class EnrollVoiceprintRequest(BaseModel):
     duration_seconds: float = Field(default=3.0, ge=1.5, le=6.0)
 
 
+class UpdateStorageLocationRequest(BaseModel):
+    data_dir: str = Field(default="", max_length=500)
+    migrate_existing: bool = True
+    reset_to_default: bool = False
+
+
+class BrowseDirectoryRequest(BaseModel):
+    initial_dir: str = Field(default="", max_length=500)
+
+
+def _open_windows_folder_dialog(initial_dir: str) -> str:
+    """Open a foreground Windows folder selection dialog without flashing a console."""
+    if sys.platform != "win32":
+        raise RuntimeError("当前系统不支持图形化目录选择框，请手动输入文件夹路径。")
+    ps_script = (
+        "Add-Type -AssemblyName System.Windows.Forms; "
+        "$owner = New-Object System.Windows.Forms.Form; "
+        "$owner.TopMost = $true; "
+        "$dlg = New-Object System.Windows.Forms.FolderBrowserDialog; "
+        "$dlg.Description = '选择 AI 会议笔记 数据与模型存储文件夹'; "
+        "$dlg.ShowNewFolderButton = $true; "
+        "if ($env:TXHY_BROWSE_INITIAL_DIR -and (Test-Path $env:TXHY_BROWSE_INITIAL_DIR)) { "
+        "$dlg.SelectedPath = $env:TXHY_BROWSE_INITIAL_DIR }; "
+        "$res = $dlg.ShowDialog($owner); "
+        "$owner.Dispose(); "
+        "if ($res -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $dlg.SelectedPath }"
+    )
+    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    proc = subprocess.run(
+        ["powershell.exe", "-NoProfile", "-STA", "-Command", ps_script],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        env={**os.environ, "TXHY_BROWSE_INITIAL_DIR": initial_dir},
+        creationflags=creationflags,
+        timeout=120,
+        check=False,
+    )
+    if proc.returncode != 0:
+        raise RuntimeError(proc.stderr.strip() or "打开文件夹选择器失败")
+    return proc.stdout.strip()
+
+
 def _probe_capabilities() -> dict:
     has_sherpa = importlib.util.find_spec("sherpa_onnx") is not None
     has_funasr = importlib.util.find_spec("funasr") is not None
+    has_modelscope = importlib.util.find_spec("modelscope") is not None
     has_torch = importlib.util.find_spec("torch") is not None
     cuda_available = False
     gpu_name = None
@@ -88,13 +157,50 @@ def _probe_capabilities() -> dict:
                 gpu_name = torch.cuda.get_device_name(0)
         except Exception:
             cuda_available = False
+    hw_detected, hw_name = probe_nvidia_hardware()
+    if cuda_available and not hw_detected:
+        hw_detected = True
+        hw_name = hw_name or gpu_name
     return {
         "sherpa_onnx_installed": has_sherpa,
         "funasr_installed": has_funasr,
+        "modelscope_installed": has_modelscope,
         "torch_installed": has_torch,
         "cuda_available": cuda_available,
         "gpu_name": gpu_name,
+        "nvidia_gpu_detected": hw_detected,
+        "hardware_gpu_name": hw_name,
         "gpu_large_ready": has_funasr and has_torch and cuda_available,
+        "is_frozen": is_frozen(),
+    }
+
+
+def _get_local_models_payload(c: AppContainer) -> dict:
+    status = inspect_local_models(
+        c.config.asr.sherpa_model_dir,
+        c.config.speaker.sherpa_speaker_model,
+        c.config.asr.silero_vad_model,
+    )
+    return {
+        **asdict(status),
+        "downloading": c.model_downloader.downloading,
+        "last_error": c.model_downloader.last_error,
+        "progress": c.model_downloader.get_progress(),
+    }
+
+
+def _get_gpu_models_payload(c: AppContainer) -> dict:
+    status = inspect_gpu_models(
+        asr_model=c.config.asr.funasr_model,
+        punc_model=c.config.asr.funasr_punc_model,
+        speaker_model=c.config.speaker.campp_model,
+    )
+    return {
+        **asdict(status),
+        "downloading": c.gpu_model_downloader.downloading,
+        "last_error": c.gpu_model_downloader.last_error,
+        "stage_message": c.gpu_model_downloader.stage_message,
+        "progress": c.gpu_model_downloader.get_progress(),
     }
 
 
@@ -130,13 +236,14 @@ def create_config_router() -> APIRouter:
         return {
             "runtime_mode": c.config.runtime_mode,
             "capabilities": _probe_capabilities(),
-            "models": asdict(
-                inspect_local_models(
-                    c.config.asr.sherpa_model_dir,
-                    c.config.speaker.sherpa_speaker_model,
-                    c.config.asr.silero_vad_model,
-                )
-            ),
+            "models": _get_local_models_payload(c),
+            "gpu_models": _get_gpu_models_payload(c),
+            "gpu_setup": {
+                "python_exe": sys.executable,
+                "project_root": str(get_bundle_root()),
+                "commands_cn": build_gpu_install_commands("cn"),
+                "commands_official": build_gpu_install_commands("official"),
+            },
             "asr": {
                 "provider": c.config.asr.provider,
                 "device": c.config.asr.device,
@@ -153,6 +260,7 @@ def create_config_router() -> APIRouter:
             },
             "llm": {
                 "active_profile": c.config.llm.active_profile,
+                "enable_incremental_summary": c.config.llm.enable_incremental_summary,
                 "summary_interval_seconds": c.config.llm.summary_interval_seconds,
                 "summary_detail_level": c.config.llm.summary_detail_level,
                 "detail_level_presets": [
@@ -175,6 +283,18 @@ def create_config_router() -> APIRouter:
             "audio": {
                 "enable_mic": c.config.audio.enable_mic,
                 "enable_loopback": c.config.audio.enable_loopback,
+            },
+            "quick_answer": {
+                "role_name": c.config.quick_answer.role_name,
+                "role_prompt": c.config.quick_answer.role_prompt,
+            },
+            "storage": {
+                "data_dir": str(get_data_root()),
+                "default_data_dir": str(get_default_data_root()),
+                "is_custom": get_data_root().resolve() != get_default_data_root().resolve(),
+                "db_path": str(c.config.storage.db_path),
+                "export_dir": str(c.config.storage.export_dir),
+                "models_dir": str(Path(c.config.asr.silero_vad_model).parent),
             },
         }
 
@@ -219,10 +339,19 @@ def create_config_router() -> APIRouter:
     @router.put("/summary")
     async def update_summary_config(body: UpdateSummaryConfigRequest, request: Request) -> dict:
         c = _get_container(request)
-        c.config.llm.summary_detail_level = body.summary_detail_level
-        c.summarizer.set_detail_level(body.summary_detail_level)
+        if body.summary_detail_level is None and body.enable_incremental_summary is None:
+            raise HTTPException(status_code=400, detail="请至少提供一项纪要设置参数")
+        if body.summary_detail_level is not None:
+            c.config.llm.summary_detail_level = body.summary_detail_level
+            c.summarizer.set_detail_level(body.summary_detail_level)
+        if body.enable_incremental_summary is not None:
+            c.config.llm.enable_incremental_summary = body.enable_incremental_summary
         c.persist_config()
-        return {"ok": True, "summary_detail_level": c.config.llm.summary_detail_level}
+        return {
+            "ok": True,
+            "summary_detail_level": c.config.llm.summary_detail_level,
+            "enable_incremental_summary": c.config.llm.enable_incremental_summary,
+        }
 
     @router.post("/llm/test")
     async def test_llm_connection(request: Request) -> dict:
@@ -398,12 +527,38 @@ def create_config_router() -> APIRouter:
         c = _get_container(request)
         return c.tmeet_bridge.get_auth_status()
 
+    @router.get("/mcp")
+    async def get_mcp_info(request: Request) -> dict:
+        c = _get_container(request)
+        endpoint_path = normalize_mcp_path(c.config.mcp.endpoint_path)
+        host = c.config.server.host
+        connect_host = "127.0.0.1" if host in ("0.0.0.0", "::", "") else host
+        http_url = f"http://{connect_host}:{c.config.server.port}{endpoint_path}"
+        frozen = is_frozen()
+        project_root = str(get_data_root() if frozen else Path(__file__).resolve().parents[2])
+        stdio_args = ["--mcp-stdio"] if frozen else ["-m", "src.mcp_stdio"]
+        return {
+            "enabled": c.config.mcp.enabled,
+            "endpoint_path": endpoint_path,
+            "http_url": http_url,
+            "auth_required": bool(c.config.mcp.auth_token.strip()),
+            "stdio_command": sys.executable,
+            "stdio_args": stdio_args,
+            "project_root": project_root,
+            "tools": [
+                {"name": t["name"], "description": t["description"]}
+                for t in MeetingMcpService.get_tool_definitions()
+            ],
+            "resources": MeetingMcpService.get_resource_definitions(),
+        }
+
     @router.get("/runtime-mode")
     async def get_runtime_mode(request: Request) -> dict:
         c = _get_container(request)
         return {
             "runtime_mode": c.config.runtime_mode,
             "capabilities": _probe_capabilities(),
+            "gpu_models": _get_gpu_models_payload(c),
         }
 
     @router.put("/runtime-mode")
@@ -428,28 +583,178 @@ def create_config_router() -> APIRouter:
     @router.get("/models/status")
     async def get_models_status(request: Request) -> dict:
         c = _get_container(request)
-        status = inspect_local_models(
-            c.config.asr.sherpa_model_dir,
-            c.config.speaker.sherpa_speaker_model,
-            c.config.asr.silero_vad_model,
-        )
-        return {
-            **asdict(status),
-            "downloading": c.model_downloader.downloading,
-            "last_error": c.model_downloader.last_error,
-        }
+        return _get_local_models_payload(c)
 
     @router.post("/models/download")
     async def download_models(request: Request, background_tasks: BackgroundTasks) -> dict:
         c = _get_container(request)
         if c.model_downloader.downloading:
-            return {"started": False, "downloading": True, "message": "模型正在下载中，请稍候。"}
+            return {
+                "started": False,
+                "downloading": True,
+                "message": "模型正在下载中，请稍候。",
+                "progress": c.model_downloader.get_progress(),
+            }
         background_tasks.add_task(
             c.model_downloader.download_missing,
             c.config.asr.sherpa_model_dir,
             c.config.speaker.sherpa_speaker_model,
             c.config.asr.silero_vad_model,
         )
-        return {"started": True, "downloading": True, "message": "已开始后台下载离线 ONNX 模型。"}
+        return {
+            "started": True,
+            "downloading": True,
+            "message": "已开始后台下载离线 ONNX 模型。",
+            "progress": c.model_downloader.get_progress(),
+        }
+
+    @router.get("/gpu/install-script")
+    async def download_gpu_install_script(
+        mirror: Literal["cn", "official"] = "cn",
+        download_models: bool = True,
+    ) -> Response:
+        if is_frozen():
+            raise HTTPException(
+                status_code=400,
+                detail="桌面安装包版本仅支持通用无独显模式 (CPU) 与云端 ASR；如需本机 CUDA 独显大模型，请使用源码 Conda 环境运行 install_gpu.bat。",
+            )
+        project_root = Path(__file__).resolve().parents[2]
+        script = build_gpu_install_script(
+            python_exe=sys.executable,
+            project_root=project_root,
+            mirror=mirror,
+            download_models=download_models,
+        )
+        return Response(
+            content=script.encode("utf-8"),
+            media_type="application/octet-stream",
+            headers={
+                "Content-Disposition": 'attachment; filename="install_gpu.bat"',
+                "Cache-Control": "no-cache, must-revalidate",
+            },
+        )
+
+    @router.get("/gpu/models/status")
+    async def get_gpu_models_status(request: Request) -> dict:
+        c = _get_container(request)
+        return _get_gpu_models_payload(c)
+
+    @router.post("/gpu/models/download")
+    async def download_gpu_models(request: Request, background_tasks: BackgroundTasks) -> dict:
+        c = _get_container(request)
+        caps = _probe_capabilities()
+        if not caps.get("funasr_installed"):
+            raise HTTPException(
+                status_code=400,
+                detail="请先运行 install_gpu.bat 安装 PyTorch CUDA 与 FunASR 依赖，再下载独显大模型权重。",
+            )
+        if c.gpu_model_downloader.downloading:
+            return {
+                "started": False,
+                "downloading": True,
+                "message": c.gpu_model_downloader.stage_message or "独显大模型正在下载中，请稍候。",
+                "progress": c.gpu_model_downloader.get_progress(),
+            }
+        background_tasks.add_task(
+            c.gpu_model_downloader.download_models,
+            c.config.asr.funasr_model,
+            c.config.asr.funasr_punc_model,
+            c.config.speaker.campp_model,
+        )
+        return {
+            "started": True,
+            "downloading": True,
+            "message": "已开始后台下载独显大模型权重 (Paraformer-zh + ct-punc + CAM++)。",
+            "progress": c.gpu_model_downloader.get_progress(),
+        }
+
+    @router.post("/storage/browse")
+    async def browse_storage_directory(
+        body: BrowseDirectoryRequest,
+        request: Request,
+    ) -> dict:
+        c = _get_container(request)
+        initial = body.initial_dir.strip() or str(get_data_root())
+        try:
+            selected = await asyncio.to_thread(_open_windows_folder_dialog, initial)
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=str(exc)) from exc
+        if not selected:
+            return {"cancelled": True, "path": ""}
+        return {"cancelled": False, "path": selected, "current_data_dir": str(get_data_root())}
+
+    @router.put("/storage")
+    async def update_storage_location(
+        body: UpdateStorageLocationRequest,
+        request: Request,
+    ) -> dict:
+        if os.getenv(ENV_DATA_DIR, "").strip():
+            raise HTTPException(
+                status_code=400,
+                detail="当前运行环境通过环境变量 TXHY_DATA_DIR 锁定了数据目录，无法在界面修改。",
+            )
+
+        c = _get_container(request)
+        if c.pipeline.active_session is not None:
+            raise HTTPException(status_code=409, detail="请先停止当前会议监听，再切换数据存储位置。")
+        if c.quick_answer_listener.is_listening:
+            raise HTTPException(status_code=409, detail="请先停止「AI 快速回答」监听，再切换数据存储位置。")
+        if c.qa_voice_recorder.is_recording:
+            raise HTTPException(status_code=409, detail="请先结束语音提问录音，再切换数据存储位置。")
+        if c.model_downloader.downloading or c.gpu_model_downloader.downloading:
+            raise HTTPException(status_code=409, detail="模型正在后台下载中，请等待下载完成后再切换数据存储位置。")
+
+        source_dir = get_data_root().resolve()
+        default_dir = get_default_data_root().resolve()
+        target_dir = (
+            default_dir
+            if body.reset_to_default or not body.data_dir.strip()
+            else Path(body.data_dir.strip()).expanduser().resolve()
+        )
+
+        try:
+            validated_target = validate_target_directory(
+                source_dir,
+                target_dir,
+                migrate_existing=body.migrate_existing,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        cfg_file = resolve_config_path(c.config_path)
+        if cfg_file.exists():
+            c.persist_config()
+
+        previous_custom = load_custom_data_dir()
+        c.repo.close()
+
+        try:
+            migration = migrate_data_directory(
+                source_dir,
+                validated_target,
+                migrate_existing=body.migrate_existing,
+            )
+            save_custom_data_dir(None if validated_target == default_dir else validated_target)
+            new_container = c.rebuild_for_data_directory()
+            request.app.state.container = new_container
+        except ValueError as exc:
+            save_custom_data_dir(previous_custom)
+            request.app.state.container = c.rebuild_for_data_directory()
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except Exception as exc:
+            save_custom_data_dir(previous_custom)
+            request.app.state.container = c.rebuild_for_data_directory()
+            raise HTTPException(status_code=500, detail=f"切换数据存储目录失败: {exc}") from exc
+
+        return {
+            "ok": True,
+            "data_dir": str(get_data_root()),
+            "default_data_dir": str(default_dir),
+            "is_custom": get_data_root().resolve() != default_dir,
+            "migrated_existing": migration.migrated_existing,
+            "copied_files": migration.copied_files,
+            "copied_bytes": migration.copied_bytes,
+            "source_dir": migration.source_dir,
+        }
 
     return router

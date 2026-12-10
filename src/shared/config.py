@@ -8,6 +8,15 @@ import os
 from pydantic import BaseModel, Field
 import yaml
 
+from src.shared.paths import (
+    ensure_user_config_file,
+    get_data_root,
+    is_isolated_data_mode,
+    resolve_config_path,
+    resolve_data_path,
+    to_portable_data_path,
+)
+
 
 class ServerConfig(BaseModel):
     host: str = "127.0.0.1"
@@ -15,6 +24,12 @@ class ServerConfig(BaseModel):
     cors_origins: list[str] = Field(
         default_factory=lambda: ["http://127.0.0.1:8765", "http://localhost:8765"]
     )
+
+
+class McpConfig(BaseModel):
+    enabled: bool = True
+    endpoint_path: str = "/mcp"
+    auth_token: str = ""
 
 
 class StorageConfig(BaseModel):
@@ -84,6 +99,7 @@ class LLMProfileConfig(BaseModel):
 
 class LLMConfig(BaseModel):
     active_profile: str = "openai_default"
+    enable_incremental_summary: bool = True
     summary_interval_seconds: int = 90
     summary_min_new_turns: int = 4
     summary_detail_level: Literal["compact", "standard", "detailed", "exhaustive"] = "detailed"
@@ -107,16 +123,25 @@ class LLMConfig(BaseModel):
     )
 
 
+class QuickAnswerConfig(BaseModel):
+    """User-customizable role persona & instructions for AI Quick Answer."""
+
+    role_name: str = Field(default="", max_length=64)
+    role_prompt: str = Field(default="", max_length=1000)
+
+
 class AppConfig(BaseModel):
     """Root application configuration."""
 
     server: ServerConfig = Field(default_factory=ServerConfig)
+    mcp: McpConfig = Field(default_factory=McpConfig)
     runtime_mode: Literal["light_cpu", "gpu_large"] = "light_cpu"
     storage: StorageConfig = Field(default_factory=StorageConfig)
     audio: AudioConfig = Field(default_factory=AudioConfig)
     asr: ASRConfig = Field(default_factory=ASRConfig)
     speaker: SpeakerConfig = Field(default_factory=SpeakerConfig)
     llm: LLMConfig = Field(default_factory=LLMConfig)
+    quick_answer: QuickAnswerConfig = Field(default_factory=QuickAnswerConfig)
 
     def get_active_llm_profile(self) -> LLMProfileConfig:
         """Return currently selected LLM profile, falling back to first available."""
@@ -125,10 +150,25 @@ class AppConfig(BaseModel):
         return next(iter(self.llm.profiles.values()))
 
 
+def normalize_config_paths(cfg: AppConfig, data_root: Optional[Path] = None) -> AppConfig:
+    """Resolve relative storage and local model paths against the writable data root in desktop mode."""
+    if not is_isolated_data_mode() and data_root is None:
+        return cfg
+    root = data_root if data_root is not None else get_data_root()
+    cfg.storage.db_path = str(resolve_data_path(cfg.storage.db_path, root))
+    cfg.storage.export_dir = str(resolve_data_path(cfg.storage.export_dir, root))
+    cfg.asr.sherpa_model_dir = str(resolve_data_path(cfg.asr.sherpa_model_dir, root))
+    cfg.asr.silero_vad_model = str(resolve_data_path(cfg.asr.silero_vad_model, root))
+    cfg.speaker.sherpa_speaker_model = str(resolve_data_path(cfg.speaker.sherpa_speaker_model, root))
+    return cfg
+
+
 def load_config(config_path: Optional[str | Path] = None) -> AppConfig:
     """Load configuration from YAML file if present, with env overrides."""
     raw: dict = {}
-    resolved = Path(config_path) if config_path is not None else Path(os.getenv("TXHY_CONFIG_PATH", "config.yaml"))
+    resolved = resolve_config_path(config_path)
+    if config_path is None:
+        ensure_user_config_file(resolved)
     if resolved.exists():
         with resolved.open("r", encoding="utf-8") as fh:
             loaded = yaml.safe_load(fh)
@@ -136,6 +176,7 @@ def load_config(config_path: Optional[str | Path] = None) -> AppConfig:
                 raw = loaded
 
     cfg = AppConfig.model_validate(raw)
+    normalize_config_paths(cfg)
 
     # Allow environment variables to inject sensitive keys without editing files.
     if env_asr_key := os.getenv("TXHY_ASR_API_KEY"):
@@ -146,13 +187,33 @@ def load_config(config_path: Optional[str | Path] = None) -> AppConfig:
     if env_anthropic_key := os.getenv("TXHY_ANTHROPIC_API_KEY"):
         if "anthropic_default" in cfg.llm.profiles:
             cfg.llm.profiles["anthropic_default"].api_key = env_anthropic_key
+    if env_mcp_token := os.getenv("TXHY_MCP_AUTH_TOKEN"):
+        cfg.mcp.auth_token = env_mcp_token
     return cfg
 
 
 def save_config(cfg: AppConfig, config_path: Optional[str | Path] = None) -> Path:
-    """Persist runtime configuration changes back to YAML."""
-    resolved = Path(config_path) if config_path is not None else Path(os.getenv("TXHY_CONFIG_PATH", "config.yaml"))
+    """Persist runtime configuration changes back to YAML using portable relative data paths."""
+    resolved = resolve_config_path(config_path)
     resolved.parent.mkdir(parents=True, exist_ok=True)
+    payload = cfg.model_dump(mode="json")
+    if is_isolated_data_mode():
+        root = get_data_root()
+        storage = payload.get("storage")
+        if isinstance(storage, dict):
+            for key in ("db_path", "export_dir"):
+                if storage.get(key):
+                    storage[key] = to_portable_data_path(storage[key], root)
+        asr = payload.get("asr")
+        if isinstance(asr, dict):
+            for key in ("sherpa_model_dir", "silero_vad_model"):
+                if asr.get(key):
+                    asr[key] = to_portable_data_path(asr[key], root)
+        speaker = payload.get("speaker")
+        if isinstance(speaker, dict) and speaker.get("sherpa_speaker_model"):
+            speaker["sherpa_speaker_model"] = to_portable_data_path(
+                speaker["sherpa_speaker_model"], root
+            )
     with resolved.open("w", encoding="utf-8") as fh:
-        yaml.safe_dump(cfg.model_dump(mode="json"), fh, allow_unicode=True, sort_keys=False)
+        yaml.safe_dump(payload, fh, allow_unicode=True, sort_keys=False)
     return resolved

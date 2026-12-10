@@ -71,6 +71,8 @@ describe("App fullscreen responsive workbench", () => {
   let fetchMock: ReturnType<typeof vi.fn>;
 
   beforeEach(() => {
+    mockConfig.audio.enable_mic = true;
+    mockConfig.audio.enable_loopback = true;
     Object.defineProperty(window, "innerWidth", { writable: true, configurable: true, value: 1440 });
     vi.stubGlobal(
       "WebSocket",
@@ -283,6 +285,47 @@ describe("App fullscreen responsive workbench", () => {
           { status: 200 },
         );
       }
+      if (url.includes("/api/meetings/mtg_hist_1") && method === "GET") {
+        return new Response(
+          JSON.stringify({
+            meeting: meetings[0],
+            is_actually_running: false,
+            turns: [
+              {
+                turn_id: "turn_hist_1",
+                meeting_id: "mtg_hist_1",
+                channel: "remote_loopback",
+                speaker_id: "spk_1",
+                speaker_name: "发言人 1",
+                speaker_role: "",
+                text: "确认本周五正式上线。",
+                start_ms: 1000,
+                end_ms: 3000,
+              },
+            ],
+            summaries: [
+              {
+                meeting_id: "mtg_hist_1",
+                is_incremental: false,
+                content_markdown: "## 结论\n- 已确定本周五发布。",
+                model_used: "gpt-4o-mini",
+                turn_count_covered: 1,
+                created_at: "2026-12-08T10:30:00Z",
+              },
+            ],
+            latest_final_summary: {
+              meeting_id: "mtg_hist_1",
+              is_incremental: false,
+              content_markdown: "## 结论\n- 已确定本周五发布。",
+              model_used: "gpt-4o-mini",
+              turn_count_covered: 1,
+              created_at: "2026-12-08T10:30:00Z",
+            },
+            latest_incremental_summary: null,
+          }),
+          { status: 200 },
+        );
+      }
       if (url.includes("/api/meetings")) {
         return new Response(JSON.stringify({ meetings }), { status: 200 });
       }
@@ -305,6 +348,7 @@ describe("App fullscreen responsive workbench", () => {
     await waitFor(() => {
       expect(screen.getByText("AI 总结接口配置（OpenAI / Anthropic）")).toBeInTheDocument();
     });
+    expect(screen.queryByText("MCP 服务接入与安装使用指南")).not.toBeInTheDocument();
     expect(container.querySelectorAll("select").length).toBe(0);
     expect(container.querySelectorAll(".ant-select").length).toBeGreaterThanOrEqual(4);
     expect(screen.getByPlaceholderText("姓名（如：张三）")).toBeInTheDocument();
@@ -326,7 +370,20 @@ describe("App fullscreen responsive workbench", () => {
     await waitFor(() => {
       expect(apiKeyInput.type).toBe("password");
     });
-  });
+
+    // Switch to independent top-level MCP tab & verify copy toast
+    const writeText = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(window, "isSecureContext", { value: true, configurable: true });
+    Object.defineProperty(navigator, "clipboard", {
+      value: { writeText },
+      configurable: true,
+    });
+    fireEvent.click(screen.getByText("MCP 使用指南"));
+    expect(await screen.findByText("MCP 服务接入与安装使用指南")).toBeInTheDocument();
+    const copyAiBtn = screen.getByRole("button", { name: /一键复制给 AI 帮我装 MCP/ });
+    fireEvent.click(copyAiBtn);
+    expect((await screen.findAllByText(/复制成功：已复制 AI 一键安装提示文案/)).length).toBeGreaterThanOrEqual(1);
+  }, 15000);
 
   it("supports renaming and deleting history meetings", async () => {
     render(<App />);
@@ -493,4 +550,71 @@ describe("App fullscreen responsive workbench", () => {
     fireEvent.click(screen.getByText("展开"));
     expect(await screen.findByText("合并查询结果：均已确认。")).toBeInTheDocument();
   }, 30000);
+
+  it("exits viewed historical meeting from TopControlBar and HistoryPanel without clearing merged Q&A", async () => {
+    render(<App />);
+
+    // Open historical meeting detail from HistoryPanel
+    fireEvent.click(await screen.findByText("历史记录"));
+    const detailButtons = await screen.findAllByText("总结详情");
+    fireEvent.click(detailButtons[0]);
+
+    expect(await screen.findByText("确认本周五正式上线。")).toBeInTheDocument();
+    expect(await screen.findByText("已确定本周五发布。")).toBeInTheDocument();
+    expect((screen.getByPlaceholderText("输入会议主题...") as HTMLInputElement).value).toBe("产品需求评审");
+
+    // Exit from TopControlBar
+    const exitTopBtn = await screen.findByRole("button", { name: /退出查看/ });
+    fireEvent.click(exitTopBtn);
+
+    await waitFor(() => {
+      expect(screen.queryByText("确认本周五正式上线。")).not.toBeInTheDocument();
+      expect(screen.queryByText("已确定本周五发布。")).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /退出查看/ })).not.toBeInTheDocument();
+    });
+    expect((screen.getByPlaceholderText("输入会议主题...") as HTMLInputElement).value).toMatch(
+      /^会议 \d{4}-\d{2}-\d{2} \d{2}:\d{2}$/,
+    );
+    expect(screen.getByRole("button", { name: /预览全文/ })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /导出 MD/ })).toBeDisabled();
+
+    // Open again, go back to HistoryPanel, and exit from active card
+    fireEvent.click(screen.getByText("历史记录"));
+    const transcriptButtons = await screen.findAllByText("逐字稿");
+    fireEvent.click(transcriptButtons[0]);
+    expect(await screen.findByText("确认本周五正式上线。")).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText("历史记录"));
+    const exitBtnsInHistory = await screen.findAllByRole("button", { name: /退出查看/ });
+    expect(exitBtnsInHistory.length).toBeGreaterThanOrEqual(2);
+    fireEvent.click(exitBtnsInHistory[exitBtnsInHistory.length - 1]);
+
+    await waitFor(() => {
+      expect(screen.queryByRole("button", { name: /退出查看/ })).not.toBeInTheDocument();
+    });
+    expect((screen.getByPlaceholderText("输入会议主题...") as HTMLInputElement).value).toMatch(
+      /^会议 \d{4}-\d{2}-\d{2} \d{2}:\d{2}$/,
+    );
+
+    // Verify merged Q&A context is preserved when exiting single viewed meeting
+    fireEvent.click(await screen.findByLabelText("选择合并 产品需求评审"));
+    fireEvent.click(await screen.findByLabelText("选择合并 轨交系统同步"));
+    fireEvent.click(screen.getByText("合并纪要并提问"));
+    expect(await screen.findByText(/跨会议联合问答：已合并 2 场内容/)).toBeInTheDocument();
+
+    fireEvent.click(screen.getByText("历史记录"));
+    fireEvent.click((await screen.findAllByText("总结详情"))[0]);
+    expect(await screen.findByText("确认本周五正式上线。")).toBeInTheDocument();
+    fireEvent.click(await screen.findByRole("button", { name: /退出查看/ }));
+
+    await waitFor(() => {
+      expect(screen.queryByText("确认本周五正式上线。")).not.toBeInTheDocument();
+    });
+    expect(screen.getByText(/跨会议联合问答：已合并 2 场内容/)).toBeInTheDocument();
+
+    // While listening is active, exit-view button must not appear
+    fireEvent.click(screen.getByRole("button", { name: /开始监听/ }));
+    expect(await screen.findByRole("button", { name: /停止监听/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /退出查看/ })).not.toBeInTheDocument();
+  }, 45000);
 });

@@ -11,6 +11,7 @@ from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 
 from src.api.container import AppContainer
+from src.api.qa_schemas import QaHistoryTurn
 from src.core.merged_qa import PreferSummaryKind, SourceKind, build_merged_summaries, stream_merged_qa
 from src.shared.models import AudioChannel
 
@@ -30,6 +31,7 @@ class MergedQaRequest(BaseModel):
     question: str = Field(min_length=1, max_length=1000)
     prefer_kind: PreferSummaryKind = "auto"
     source_overrides: dict[str, SourceKind] = Field(default_factory=dict)
+    history: list[QaHistoryTurn] = Field(default_factory=list, max_length=40)
 
 
 def _get_container(request: Request) -> AppContainer:
@@ -116,6 +118,7 @@ def create_qa_router() -> APIRouter:
                     question=body.question,
                     prefer_kind=body.prefer_kind,
                     source_overrides=body.source_overrides,
+                    history=body.history,
                 ):
                     yield f"data: {json.dumps({'delta': delta}, ensure_ascii=False)}\n\n"
                 yield 'data: {"done": true}\n\n'

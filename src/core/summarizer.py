@@ -7,6 +7,16 @@ import logging
 from typing import AsyncIterator, Literal, Optional
 
 from src.core.meeting_exporter import split_latest_summaries
+from src.core.meeting_naming import (
+    build_meeting_title_prompts,
+    sanitize_generated_title,
+)
+from src.core.qa_history import (
+    OptionalSequence,
+    build_qa_chat_messages,
+    build_qa_system_prompt,
+    stream_llm_chat,
+)
 
 from src.core.incremental_summarizer import (
     INCREMENTAL_DELTA_SYSTEM_PROMPT,
@@ -337,8 +347,9 @@ class MeetingSummarizer:
         meeting_id: str,
         question: str,
         source_kind: Literal["turns", "final", "incremental"] = "turns",
+        history: OptionalSequence = None,
     ) -> AsyncIterator[str]:
-        """Answer ad-hoc user questions grounded in meeting transcripts or a chosen summary."""
+        """Answer single-turn or follow-up user questions grounded in transcripts or a summary."""
         cleaned_q = question.strip()
         if not cleaned_q:
             raise ValueError("Question must not be empty.")
@@ -349,10 +360,34 @@ class MeetingSummarizer:
                 label = "完整会议纪要" if source_kind == "final" else "实时增量纪要"
                 raise ValueError(f"当前会议尚未生成{label}。")
             heading = "【完整会议纪要】" if source_kind == "final" else "【实时增量纪要】"
-            user_prompt = f"{heading}\n{chosen.content_markdown.strip()}\n\n【用户提问】\n{cleaned_q}"
+            context_block = f"{heading}\n{chosen.content_markdown.strip()}"
         else:
             turns = self._repo.list_turns(meeting_id)
             dialogue = self.format_dialogue(turns) if turns else "(暂无会议发言记录)"
-            user_prompt = f"【会议逐字稿】\n{dialogue}\n\n【用户提问】\n{cleaned_q}"
-        async for delta in self._llm.stream_complete(QA_SYSTEM_PROMPT, user_prompt):
+            context_block = f"【会议逐字稿】\n{dialogue}"
+
+        messages = build_qa_chat_messages(context_block, cleaned_q, history=history)
+        system_prompt = build_qa_system_prompt(QA_SYSTEM_PROMPT, has_history=len(messages) > 1)
+        async for delta in stream_llm_chat(self._llm, system_prompt, messages):
             yield delta
+
+    async def generate_meeting_title(self, meeting_id: str) -> str:
+        """Generate a concise descriptive title grounded in meeting summaries or transcripts."""
+        turns = self._repo.list_turns(meeting_id)
+        non_empty_turns = [t for t in turns if t.text.strip()]
+        latest_final, latest_inc = split_latest_summaries(self._repo.list_summaries(meeting_id))
+        summary_source = ""
+        if latest_final is not None and latest_final.content_markdown.strip():
+            summary_source = latest_final.content_markdown
+        elif latest_inc is not None and latest_inc.content_markdown.strip():
+            summary_source = latest_inc.content_markdown
+
+        if not summary_source and not non_empty_turns:
+            raise ValueError("No meeting content available to generate title.")
+
+        sys_p, usr_p = build_meeting_title_prompts(
+            non_empty_turns,
+            summary_markdown=summary_source or None,
+        )
+        raw_title = await self._llm.complete(sys_p, usr_p)
+        return sanitize_generated_title(raw_title)

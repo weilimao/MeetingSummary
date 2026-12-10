@@ -94,6 +94,7 @@ export interface StopMeetingResponse {
   incremental_summary_count: number;
   final_summary_count: number;
   archive_path?: string | null;
+  auto_naming_scheduled?: boolean;
 }
 
 export interface SaveNotice {
@@ -106,6 +107,7 @@ export interface SaveBannerInfo {
   turnCount: number;
   incCount: number;
   finCount: number;
+  autoNaming?: boolean;
 }
 
 export type MergedSourceKind = "final" | "incremental" | "transcript";
@@ -113,6 +115,22 @@ export type MergedSourceKind = "final" | "incremental" | "transcript";
 export type PreferSummaryKind = "auto" | "prefer_incremental" | "final" | "incremental";
 
 export type SingleQaSourceKind = "turns" | "final" | "incremental";
+
+export type QaMode = "single" | "followup";
+
+export interface QaHistoryMessage {
+  role: "user" | "assistant";
+  content: string;
+}
+
+export interface QaConversationTurn {
+  id: string;
+  question: string;
+  answer: string;
+  status: "streaming" | "done" | "error";
+  sourceLabel?: string;
+  scopeKey?: string;
+}
 
 export interface MergedSummarySource {
   meeting_id: string;

@@ -6,6 +6,12 @@ from dataclasses import dataclass
 from typing import AsyncIterator, Literal, Optional
 
 from src.core.meeting_exporter import split_latest_summaries
+from src.core.qa_history import (
+    OptionalSequence,
+    build_qa_chat_messages,
+    build_qa_system_prompt,
+    stream_llm_chat,
+)
 from src.shared.interfaces import LLMProvider, StorageRepo
 from src.shared.models import MeetingSession
 
@@ -205,6 +211,7 @@ async def stream_merged_qa(
     prefer_kind: PreferSummaryKind = "auto",
     source_overrides: Optional[dict[str, SourceKind]] = None,
     max_total_chars: int = 60000,
+    history: OptionalSequence = None,
 ) -> AsyncIterator[str]:
     """Stream an AI answer grounded in merged summaries across multiple meetings."""
     cleaned_q = question.strip()
@@ -217,6 +224,8 @@ async def stream_merged_qa(
         source_overrides=source_overrides,
         max_total_chars=max_total_chars,
     )
-    user_prompt = f"【已合并会议内容】\n{merged.merged_markdown}\n\n【用户提问】\n{cleaned_q}"
-    async for delta in llm.stream_complete(MERGED_QA_SYSTEM_PROMPT, user_prompt):
+    context_block = f"【已合并会议内容】\n{merged.merged_markdown}"
+    messages = build_qa_chat_messages(context_block, cleaned_q, history=history)
+    system_prompt = build_qa_system_prompt(MERGED_QA_SYSTEM_PROMPT, has_history=len(messages) > 1)
+    async for delta in stream_llm_chat(llm, system_prompt, messages):
         yield delta

@@ -2,7 +2,7 @@
 
 > **所属业务域**: Meeting Summarization  
 > **维护状态**: 活跃维护 (Active)  
-> **最后更新日期**: 2026-12-08
+> **最后更新日期**: 2026-12-10
 
 ---
 
@@ -22,6 +22,7 @@ sequenceDiagram
     participant Repo as SqliteStorageRepo
     participant LLM as LLMProvider
 
+    Note over Caller,LLM: 前置开关校验：enable_incremental_summary=True 时执行（False 则会中/停听跳过且手动接口拒绝）
     Caller->>Sum: generate_incremental(meeting_id)
     Sum->>Repo: list_turns + get_latest_incremental_state
     Repo-->>Sum: turns + latest_inc + covered_turn_ids
@@ -61,6 +62,21 @@ sequenceDiagram
 - **业务功能概述**: 合并问答无纪要但有发言时自动回退纳入原始逐字稿，仅空会议跳过；新增 prefer_incremental 全局策略、逐场 source_overrides 及单场 stream_qa source_kind 选择，让同时拥有完整纪要与增量纪要的会议自由切换提问依据。
 - **核心入口/代码关联**: `src/core/merged_qa.py, src/core/summarizer.py, src/api/routes_qa.py, src/api/routes_meeting.py`
 
+### 结束监听自动执行最后一次增量生成与全局增量开关
+- **实现时间**: 2026-12-09
+- **业务功能概述**: LLMConfig 新增 enable_incremental_summary（默认 True），支持 PUT /api/config/summary 持久化开关；MeetingPipeline.stop_meeting 在排空 ASR 队列后若开关开启且存在有效发言与 API Key，自动执行最后一次游标增量生成并同步归档；关闭开关时定时循环、结束监听及 POST /summarize(incremental=True) 均不生成增量纪要。
+- **核心入口/代码关联**: `src/shared/config.py, src/core/meeting_pipeline.py, src/api/routes_config.py, src/api/routes_meeting.py`
+
+### 会议时间默认命名与结束后 AI 自动总结命名
+- **实现时间**: 2026-12-09
+- **业务功能概述**: 新增 src/core/meeting_naming.py 统一生成 会议 YYYY-MM-DD HH:mm 默认标题并识别静态占位名；MeetingSummarizer 新增 generate_meeting_title 优先基于纪要或采样逐字稿提炼简洁主题；routes_meeting.stop_meeting 通过 AppContainer.spawn_background_task 在停麦落库后异步生成并更新会议名称、同步 .md 归档及广播 meeting.title_updated（严格保护用户自定义名称）。
+- **核心入口/代码关联**: `src/core/meeting_naming.py, src/core/summarizer.py, src/core/meeting_pipeline.py, src/api/routes_meeting.py, src/api/container.py`
+
+### 多轮上下文追问模式（单场与跨会议合并）
+- **实现时间**: 2026-12-10
+- **业务功能概述**: 新增 `src/core/qa_history.py` 与 `src/api/qa_schemas.py`，支持在单场问答（`POST /api/meetings/{id}/qa/stream`）与跨会议合并问答（`POST /api/meetings/merged/qa/stream`）中传入受限历史消息 `history`；强制白名单过滤 `user`/`assistant` 角色、清理未完成轮次、按最多 8 轮 / 12,000 字符裁剪最旧上下文，并将最新会议逐字稿或纪要注入首轮 `user` 消息；同时在 `OpenAILLMProvider` 与 `AnthropicLLMProvider` 新增原生多轮 `stream_chat` 并通过 `stream_llm_chat` 向下兼容仅实现 `stream_complete` 的自定义提供方。
+- **核心入口/代码关联**: `src/core/qa_history.py, src/api/qa_schemas.py, src/adapters/llm_openai.py, src/adapters/llm_anthropic.py, src/core/summarizer.py, src/core/merged_qa.py, src/api/routes_meeting.py, src/api/routes_qa.py`
+
 <!-- FEATURE_LIST_END -->
 
 ---
@@ -70,11 +86,14 @@ sequenceDiagram
 | 分类 (Type) | 符号/类名 (Symbol / Class) | 代码路径 (Code Path) | 职责简述 (Role) |
 | :--- | :--- | :--- | :--- |
 <!-- SYMBOL_TABLE_START -->
-| 纪要编排器 | `MeetingSummarizer` (`generate_incremental`, `generate_final`, `stream_final_sections`, `stream_qa`, `llm_provider`) | `src/core/summarizer.py` | 协调游标增量纪要、多阶段分章节终版纪要流式生成及单场问答（支持 `turns`/`final`/`incremental`） |
+| 纪要编排器 | `MeetingSummarizer` (`generate_incremental`, `generate_final`, `stream_final_sections`, `stream_qa`, `generate_meeting_title`, `llm_provider`) | `src/core/summarizer.py` | 协调游标增量纪要、多阶段分章节终版纪要流式生成、单场问答及会后 AI 标题提炼 |
+| 默认与AI命名 | `format_default_meeting_title`, `is_default_meeting_title`, `resolve_start_meeting_title`, `sanitize_generated_title`, `AppContainer.spawn_background_task` | `src/core/meeting_naming.py`, `src/api/routes_meeting.py`, `src/api/container.py` | 生成 `会议 YYYY-MM-DD HH:mm` 默认标题并在停止监听后异步调用 AI 总结生成会议名称（保护用户自定义标题不被覆盖） |
+| 启停与定时增量调度 | `MeetingPipeline` (`stop_meeting`, `_flush_final_incremental_summary`, `_run_incremental_summary_once`, `_auto_summary_loop`), `LLMConfig.enable_incremental_summary` | `src/core/meeting_pipeline.py`, `src/shared/config.py`, `src/api/routes_meeting.py` | 会中定时增量及停止监听尾声自动收口增量生成，并受 `enable_incremental_summary` 开关统一控制 |
 | 跨会议合并问答 | `build_merged_summaries`, `stream_merged_qa`, `MergedSummarySource`, `MergedSummariesResult` | `src/core/merged_qa.py`, `src/api/routes_qa.py` | 多场合并（支持逐字稿自动回退、`prefer_incremental` 策略及 `source_overrides` 双纪要单场覆盖）与联合问答 |
 | 纯增量辅助 | `IncrementalPromptConfig`, `select_uncovered_turns`, `split_incremental_batches`, `extract_overlap_turns`, `trim_previous_summary`, `build_incremental_delta_prompts`, `format_incremental_segment`, `append_incremental_markdown` | `src/core/incremental_summarizer.py` | 未覆盖发言筛选、边界衔接滑窗、前序纪要字符预算裁剪与确定性拼接 |
 | 终版分段编排 | `DETAIL_PROFILES`, `split_dialogue_chunks`, `build_chunk_digest_prompts`, `build_section_specs` | `src/core/summary_sections.py` | 长会议分片提炼与 4 阶段深度终版纪要提示词构建 |
 | 持久化游标 | `SqliteStorageRepo.save_summary`, `SqliteStorageRepo.get_latest_incremental_state` | `src/adapters/sqlite_repo.py` | 持久化纪要及 `covered_turn_ids_json` 游标并兼容迁移旧库 |
+| 多轮追问上下文 | `sanitize_qa_history`, `build_qa_chat_messages`, `stream_llm_chat`, `QaHistoryTurn`, `OpenAILLMProvider.stream_chat`, `AnthropicLLMProvider.stream_chat` | `src/core/qa_history.py`, `src/api/qa_schemas.py`, `src/adapters/llm_openai.py`, `src/adapters/llm_anthropic.py` | 多轮追问历史校验、轮次/字符预算裁剪、首轮最新会议内容注入与原生多轮流式调度 |
 <!-- SYMBOL_TABLE_END -->
 
 ---
@@ -82,8 +101,9 @@ sequenceDiagram
 ## 5. 模块依赖与外部交互 (Dependencies & Interactions)
 
 - **上游调用方 (Inbound Callers)**:
-  - [`MeetingPipeline._auto_summary_loop`](file:///e:/GPT/TXHYMeetingSummary/src/core/meeting_pipeline.py)（会中定时自动触发增量纪要）
+  - [`MeetingPipeline._auto_summary_loop`](file:///e:/GPT/TXHYMeetingSummary/src/core/meeting_pipeline.py) / `stop_meeting`（会中定时与结束监听收尾触发增量纪要，受 `enable_incremental_summary` 控制）
   - [`routes_meeting.summarize_meeting`](file:///e:/GPT/TXHYMeetingSummary/src/api/routes_meeting.py) / `stream_summarize_meeting` / `stream_qa`（HTTP/SSE 接口触发）
+  - [`MeetingMcpService`](file:///e:/GPT/TXHYMeetingSummary/src/core/mcp_service.py)（MCP 外部客户端读取或触发完整/增量纪要生成与多场合并）
 - **下游依赖组件 (Outbound Dependencies)**:
   - `LLMProvider`（`OpenAILLMProvider` / `AnthropicLLMProvider`）
   - `StorageRepo`（`SqliteStorageRepo`）
@@ -96,6 +116,9 @@ sequenceDiagram
 ## 6. 模块变更历史 (Change History)
 
 <!-- MODULE_CHANGELOG_START -->
+- `2026-12-10`: 实现业务功能点【多轮上下文追问模式（单场与跨会议合并）】。
+- `2026-12-09`: 实现业务功能点【会议时间默认命名与结束后 AI 自动总结命名】。
+- `2026-12-09`: 实现业务功能点【结束监听自动执行最后一次增量生成与全局增量开关】。
 - `2026-12-08`: 实现业务功能点【逐字稿自动回退合并与双纪要来源选择】。
 - `2026-12-08`: 实现业务功能点【跨会议多选纪要合并与流式联合问答】。
 - `2026-12-08`: 实现业务功能点【纯增量游标纪要生成与有界上下文拼接】。

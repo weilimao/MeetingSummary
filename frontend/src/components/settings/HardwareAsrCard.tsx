@@ -1,15 +1,27 @@
-import { CloudDownloadOutlined, SaveOutlined } from "@ant-design/icons";
-import { Button, Card, Checkbox, Divider, Input, Select, Space, Typography } from "antd";
+import { CloudDownloadOutlined, RocketOutlined, SaveOutlined } from "@ant-design/icons";
+import { Button, Card, Checkbox, Input, Select, Space, Typography } from "antd";
 import { useEffect, useState } from "react";
-import type { AppConfigPayload, ASRProviderName, RuntimeMode } from "../../types/config";
+import type {
+  AppConfigPayload,
+  ASRProviderName,
+  DownloadProgressInfo,
+  RuntimeMode,
+} from "../../types/config";
+import { ModelDownloadProgress } from "./ModelDownloadProgress";
 
 interface HardwareAsrCardProps {
   config: AppConfigPayload | null;
   modelsStatusNote: string;
   modelDownloading: boolean;
+  modelProgress?: DownloadProgressInfo | null;
+  gpuModelsStatusNote?: string;
+  gpuModelDownloading?: boolean;
+  gpuModelProgress?: DownloadProgressInfo | null;
   onSwitchRuntimeMode: (mode: RuntimeMode) => Promise<void>;
   onUpdatePowerThreads: (threads: number) => Promise<void>;
   onDownloadModels: () => Promise<void>;
+  onDownloadGpuModels?: () => Promise<void>;
+  onOpenGpuSetup?: () => void;
   onSaveAsr: (payload: {
     provider: ASRProviderName;
     device: string;
@@ -24,9 +36,15 @@ export function HardwareAsrCard(props: HardwareAsrCardProps) {
     config,
     modelsStatusNote,
     modelDownloading,
+    modelProgress = null,
+    gpuModelsStatusNote = "",
+    gpuModelDownloading = false,
+    gpuModelProgress = null,
     onSwitchRuntimeMode,
     onUpdatePowerThreads,
     onDownloadModels,
+    onDownloadGpuModels,
+    onOpenGpuSetup,
     onSaveAsr,
   } = props;
 
@@ -52,11 +70,22 @@ export function HardwareAsrCard(props: HardwareAsrCardProps) {
   const mode = config?.runtime_mode || "light_cpu";
   const caps = config?.capabilities;
   const models = config?.models;
+  const isFrozenDesktop = Boolean(caps?.is_frozen);
 
   const gpuInfo = caps
     ? caps.cuda_available
       ? `检测到独立显卡：${caps.gpu_name}（CUDA 可用）`
-      : "当前未检测到可用 CUDA 独显或未安装 GPU 依赖（通用无独显模式可直接运行）"
+      : isFrozenDesktop && !caps.funasr_installed
+        ? "桌面安装包版已内置通用无独显模式 (CPU ONNX) 与云端 ASR；本地 CUDA 独显大模型需通过源码 Conda 环境运行"
+        : caps.nvidia_gpu_detected
+          ? `检测到 NVIDIA 显卡：${caps.hardware_gpu_name || "NVIDIA GPU"}（需先按安装向导补装 CUDA 与 FunASR 依赖）`
+          : "当前未检测到可用 CUDA 独显或未安装 GPU 依赖（通用无独显模式可直接运行）"
+    : "";
+
+  const gpuModelsSummary = config?.gpu_models
+    ? `独显大模型缓存：${config.gpu_models.asr_ready ? "Paraformer 已就绪" : "Paraformer 未缓存"} ｜ ${
+        config.gpu_models.speaker_ready ? "CAM++ 已就绪" : "CAM++ 未缓存"
+      }`
     : "";
 
   const modelsSummary = models
@@ -108,123 +137,169 @@ export function HardwareAsrCard(props: HardwareAsrCardProps) {
 
   return (
     <Card title="硬件运行模式、离线模型与语音转文字 (ASR)">
-      <div className="mode-card-grid">
-        <button
-          type="button"
-          className={`mode-select-card ${mode === "light_cpu" ? "active" : ""}`}
-          onClick={() => handleModeClick("light_cpu")}
-        >
-          <strong>通用无独显模式 (CPU)</strong>
-          <Typography.Text type="secondary" style={{ fontSize: 11 }}>
-            sherpa-onnx SenseVoice + ERes2NetV2 ONNX，无需显卡，任意电脑直接运行
-          </Typography.Text>
-        </button>
-        <button
-          type="button"
-          className={`mode-select-card ${mode === "gpu_large" ? "active" : ""}`}
-          onClick={() => handleModeClick("gpu_large")}
-        >
-          <strong>独立显卡大模型模式 (GPU)</strong>
-          <Typography.Text type="secondary" style={{ fontSize: 11 }}>
-            FunASR Paraformer-zh + CAM++ CUDA，独显电脑高精度加速
-          </Typography.Text>
-        </button>
-      </div>
-
-      {caps && (
-        <Typography.Paragraph type="secondary" style={{ marginTop: 8, marginBottom: 10, fontSize: 12 }}>
-          当前模式：{mode === "gpu_large" ? "独立显卡大模型模式" : "通用无独显模式"} ｜ {gpuInfo}
-        </Typography.Paragraph>
-      )}
-
-      <div className="settings-form-grid">
-        <div className="field-block">
-          <span className="field-label">CPU 功耗与推理线程</span>
-          <Select
-            value={cpuThreads}
-            onChange={handlePowerChange}
-            options={[
-              { label: "1 线程 · 低功耗防发热（推荐，散热最友好）", value: 1 },
-              { label: "2 线程 · 均衡模式", value: 2 },
-              { label: "4 线程 · 极速并发（CPU 负载较高）", value: 4 },
-            ]}
-          />
-          <span className="field-hint">降低发热推荐「1 线程低功耗」，几乎零延迟差异</span>
-        </div>
-
-        <div className="field-block" style={{ justifyContent: "flex-end" }}>
-          <Button
-            icon={<CloudDownloadOutlined />}
-            loading={modelDownloading}
-            onClick={() => onDownloadModels().catch((err) => setAsrFeedback(err.message))}
+      <div className="settings-section">
+        <div className="settings-section-title">运行模式</div>
+        <div className="mode-card-grid">
+          <button
+            type="button"
+            className={`mode-select-card ${mode === "light_cpu" ? "active" : ""}`}
+            onClick={() => handleModeClick("light_cpu")}
           >
-            检测并下载离线 ONNX 模型
-          </Button>
-          <span className="field-hint">{modelsStatusNote || modelsSummary}</span>
+            <strong>通用无独显模式 (CPU)</strong>
+            <Typography.Text type="secondary" style={{ fontSize: 11 }}>
+              sherpa-onnx SenseVoice + ERes2NetV2 ONNX，无需显卡，任意电脑直接运行
+            </Typography.Text>
+          </button>
+          <button
+            type="button"
+            className={`mode-select-card ${mode === "gpu_large" ? "active" : ""}`}
+            onClick={() => handleModeClick("gpu_large")}
+          >
+            <strong>独立显卡大模型模式 (GPU)</strong>
+            <Typography.Text type="secondary" style={{ fontSize: 11 }}>
+              FunASR Paraformer-zh + CAM++ CUDA，独显电脑高精度加速
+            </Typography.Text>
+          </button>
+        </div>
+
+        {caps && (
+          <Space wrap size={8} style={{ marginTop: 10 }}>
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+              当前模式：{mode === "gpu_large" ? "独立显卡大模型模式" : "通用无独显模式"} ｜ {gpuInfo}
+            </Typography.Text>
+            {onOpenGpuSetup && (
+              <Button size="small" icon={<RocketOutlined />} onClick={onOpenGpuSetup}>
+                {caps.funasr_installed ? "独显模型管理" : "独显一键安装向导"}
+              </Button>
+            )}
+            {caps.funasr_installed && onDownloadGpuModels && !config?.gpu_models?.all_ready && (
+              <Button
+                size="small"
+                type="primary"
+                ghost
+                icon={<CloudDownloadOutlined />}
+                loading={gpuModelDownloading}
+                onClick={() => onDownloadGpuModels().catch((err) => setAsrFeedback(err.message))}
+              >
+                一键下载独显大模型
+              </Button>
+            )}
+          </Space>
+        )}
+        {(gpuModelDownloading || gpuModelProgress?.active || gpuModelProgress?.phase === "failed") ? (
+          <ModelDownloadProgress
+            downloading={gpuModelDownloading}
+            progress={gpuModelProgress}
+            fallbackText={gpuModelsStatusNote}
+            compact
+          />
+        ) : (
+          (gpuModelsStatusNote || gpuModelsSummary) && (
+            <Typography.Paragraph type="secondary" style={{ marginTop: 6, marginBottom: 0, fontSize: 12 }}>
+              {gpuModelsStatusNote || gpuModelsSummary}
+            </Typography.Paragraph>
+          )
+        )}
+      </div>
+
+      <div className="settings-section">
+        <div className="settings-section-title">离线模型与功耗</div>
+        <div className="settings-form-grid">
+          <div className="field-block">
+            <span className="field-label">CPU 功耗与推理线程</span>
+            <Select
+              value={cpuThreads}
+              onChange={handlePowerChange}
+              options={[
+                { label: "1 线程 · 低功耗防发热（推荐，散热最友好）", value: 1 },
+                { label: "2 线程 · 均衡模式", value: 2 },
+                { label: "4 线程 · 极速并发（CPU 负载较高）", value: 4 },
+              ]}
+            />
+            <span className="field-hint">降低发热推荐「1 线程低功耗」，几乎零延迟差异</span>
+          </div>
+
+          <div className="field-block">
+            <span className="field-label">离线 ONNX 模型</span>
+            <Button
+              block
+              icon={<CloudDownloadOutlined />}
+              loading={modelDownloading}
+              onClick={() => onDownloadModels().catch((err) => setAsrFeedback(err.message))}
+            >
+              {modelDownloading ? "正在下载离线 ONNX 模型..." : "检测并下载离线 ONNX 模型"}
+            </Button>
+            {modelDownloading || modelProgress?.active || modelProgress?.phase === "failed" ? (
+              <ModelDownloadProgress
+                downloading={modelDownloading}
+                progress={modelProgress}
+                fallbackText={modelsStatusNote}
+                compact
+              />
+            ) : (
+              <span className="field-hint">{modelsStatusNote || modelsSummary}</span>
+            )}
+          </div>
+        </div>
+
+        {powerFeedback && <div className="settings-feedback">{powerFeedback}</div>}
+      </div>
+
+      <div className="settings-section">
+        <div className="settings-section-title">语音识别 (ASR)</div>
+        <div className="settings-form-grid">
+          <div className="field-block">
+            <span className="field-label">ASR 引擎</span>
+            <Select
+              value={asrProvider}
+              onChange={(val) => setAsrProvider(val as ASRProviderName)}
+              options={[
+                { label: "通用无显卡 ONNX (sherpa-onnx SenseVoice)", value: "sherpa_onnx" },
+                { label: "独显大模型 (FunASR Paraformer-zh)", value: "funasr" },
+                { label: "云端 OpenAI 兼容 ASR", value: "openai" },
+              ]}
+            />
+          </div>
+
+          <div className="field-block">
+            <span className="field-label">推理设备</span>
+            <Select
+              value={asrDevice}
+              onChange={setAsrDevice}
+              options={[
+                { label: "CPU (通用)", value: "cpu" },
+                { label: "NVIDIA GPU (cuda:0)", value: "cuda:0" },
+              ]}
+            />
+          </div>
+
+          <div className="field-block" style={{ gridColumn: "1 / -1" }}>
+            <span className="field-label">热词</span>
+            <Input
+              value={hotwords}
+              onChange={(e) => setHotwords(e.target.value)}
+              placeholder="例如：会议纪要 项目复盘 声纹识别"
+            />
+            <span className="field-hint">空格分隔，提升专有名词识别准确率</span>
+          </div>
+        </div>
+
+        <div style={{ marginTop: 12 }}>
+          <Checkbox
+            checked={enableSpeechGate}
+            onChange={(e) => setEnableSpeechGate(e.target.checked)}
+          >
+            拦截系统提示音与非人声噪声（Silero VAD 人声门控）
+          </Checkbox>
         </div>
       </div>
 
-      {powerFeedback && (
-        <Typography.Paragraph type="secondary" style={{ marginTop: 8, marginBottom: 0, fontSize: 12 }}>
-          {powerFeedback}
-        </Typography.Paragraph>
-      )}
-
-      <Divider style={{ margin: "14px 0" }} />
-
-      <div className="settings-form-grid">
-        <div className="field-block">
-          <span className="field-label">ASR 引擎</span>
-          <Select
-            value={asrProvider}
-            onChange={(val) => setAsrProvider(val as ASRProviderName)}
-            options={[
-              { label: "通用无显卡 ONNX (sherpa-onnx SenseVoice)", value: "sherpa_onnx" },
-              { label: "独显大模型 (FunASR Paraformer-zh)", value: "funasr" },
-              { label: "云端 OpenAI 兼容 ASR", value: "openai" },
-            ]}
-          />
-        </div>
-
-        <div className="field-block">
-          <span className="field-label">推理设备</span>
-          <Select
-            value={asrDevice}
-            onChange={setAsrDevice}
-            options={[
-              { label: "CPU (通用)", value: "cpu" },
-              { label: "NVIDIA GPU (cuda:0)", value: "cuda:0" },
-            ]}
-          />
-        </div>
-
-        <div className="field-block" style={{ gridColumn: "1 / -1" }}>
-          <span className="field-label">热词</span>
-          <Input
-            value={hotwords}
-            onChange={(e) => setHotwords(e.target.value)}
-            placeholder="例如：腾讯会议 元宝 声纹识别"
-          />
-          <span className="field-hint">空格分隔，提升专有名词识别准确率</span>
-        </div>
-      </div>
-
-      <Space orientation="vertical" size={10} style={{ width: "100%", marginTop: 12 }}>
-        <Checkbox
-          checked={enableSpeechGate}
-          onChange={(e) => setEnableSpeechGate(e.target.checked)}
-        >
-          拦截系统提示音与非人声噪声（Silero VAD 人声门控）
-        </Checkbox>
-        <Button icon={<SaveOutlined />} loading={savingAsr} onClick={handleSaveAsr}>
+      <div className="settings-card-actions">
+        <Button type="primary" icon={<SaveOutlined />} loading={savingAsr} onClick={handleSaveAsr}>
           保存 ASR 设置
         </Button>
-        {asrFeedback && (
-          <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-            {asrFeedback}
-          </Typography.Text>
-        )}
-      </Space>
+      </div>
+      {asrFeedback && <div className="settings-feedback">{asrFeedback}</div>}
     </Card>
   );
 }

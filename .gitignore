@@ -16,7 +16,12 @@ __pycache__/
 venv/
 *.egg-info/
 dist/
-build/
+# PyInstaller intermediate/output dirs (keep build/txhy-server.spec & build/installer.nsi tracked for CI)
+build/pyinstaller_work/
+build/pyinstaller_dist/
+build/release_body.md
+# Wails desktop build output
+desktop/build/bin/
 
 # Frontend dependencies, build output, and TS caches
 frontend/node_modules/

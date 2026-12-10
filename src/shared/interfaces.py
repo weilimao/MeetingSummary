@@ -101,3 +101,9 @@ class StorageRepo(Protocol):
     def delete_voiceprint(self, speaker_id: str) -> bool: ...
 
     def close(self) -> None: ...
+
+
+class ReleaseSource(Protocol):
+    """Fetches the latest published application release (GitHub Releases in production)."""
+
+    async def fetch_latest(self) -> dict: ...

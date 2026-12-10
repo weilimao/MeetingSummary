@@ -78,3 +78,67 @@ async def test_anthropic_payload_and_stream() -> None:
 
     chunks = [part async for part in provider.stream_complete("sys-prompt", "user-prompt")]
     assert "".join(chunks) == "Claude回复"
+
+
+@pytest.mark.asyncio
+async def test_openai_and_anthropic_stream_chat_multi_turn() -> None:
+    """Verify multi-turn stream_chat sends structured message arrays for both providers."""
+    openai_bodies: list[dict] = []
+    anthropic_bodies: list[dict] = []
+
+    def openai_handler(request: httpx.Request) -> httpx.Response:
+        openai_bodies.append(json.loads(request.content.decode("utf-8")))
+        sse = 'data: {"choices":[{"delta":{"content":"追问回复"}}]}\n\ndata: [DONE]\n\n'.encode("utf-8")
+        return httpx.Response(200, content=sse, headers={"content-type": "text/event-stream"})
+
+    def anthropic_handler(request: httpx.Request) -> httpx.Response:
+        anthropic_bodies.append(json.loads(request.content.decode("utf-8")))
+        sse = (
+            'data: {"type":"content_block_delta","delta":{"type":"text_delta","text":"Claude追问"}}\n\n'
+            'data: {"type":"message_stop"}\n\n'
+        ).encode("utf-8")
+        return httpx.Response(200, content=sse, headers={"content-type": "text/event-stream"})
+
+    history_messages = [
+        {"role": "user", "content": "第一个问题"},
+        {"role": "assistant", "content": "第一次回答"},
+        {"role": "user", "content": "第二个追问"},
+    ]
+
+    openai_provider = OpenAILLMProvider(
+        LLMProfileConfig(
+            provider="openai",
+            base_url="https://api.example.com/v1",
+            api_key="sk-test-openai",
+            model="gpt-4o-mini",
+        ),
+        transport=httpx.MockTransport(openai_handler),
+    )
+    oa_chunks = [c async for c in openai_provider.stream_chat("sys-chat", history_messages)]
+    assert "".join(oa_chunks) == "追问回复"
+    assert openai_bodies[0]["messages"] == [
+        {"role": "system", "content": "sys-chat"},
+        {"role": "user", "content": "第一个问题"},
+        {"role": "assistant", "content": "第一次回答"},
+        {"role": "user", "content": "第二个追问"},
+    ]
+
+    anthropic_provider = AnthropicLLMProvider(
+        LLMProfileConfig(
+            provider="anthropic",
+            base_url="https://api.anthropic.com",
+            api_key="sk-ant-test",
+            model="claude-3-5-sonnet-latest",
+        ),
+        transport=httpx.MockTransport(anthropic_handler),
+    )
+    ant_chunks = [
+        c
+        async for c in anthropic_provider.stream_chat(
+            "sys-ant",
+            [*history_messages, {"role": "system", "content": "should-filter"}],
+        )
+    ]
+    assert "".join(ant_chunks) == "Claude追问"
+    assert anthropic_bodies[0]["system"] == "sys-ant"
+    assert anthropic_bodies[0]["messages"] == history_messages

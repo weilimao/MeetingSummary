@@ -9,10 +9,37 @@ export type ASRProviderName = "sherpa_onnx" | "funasr" | "openai";
 export interface HardwareCapabilities {
   sherpa_onnx_installed: boolean;
   funasr_installed: boolean;
+  modelscope_installed?: boolean;
   torch_installed: boolean;
   cuda_available: boolean;
   gpu_name: string | null;
+  nvidia_gpu_detected?: boolean;
+  hardware_gpu_name?: string | null;
   gpu_large_ready: boolean;
+  is_frozen?: boolean;
+}
+
+export type DownloadPhase =
+  | "idle"
+  | "preparing"
+  | "downloading"
+  | "extracting"
+  | "verifying"
+  | "completed"
+  | "failed";
+
+export interface DownloadProgressInfo {
+  active: boolean;
+  phase: DownloadPhase;
+  stage_message: string;
+  current_file: string;
+  completed_items: number;
+  total_items: number;
+  downloaded_bytes: number;
+  total_bytes: number | null;
+  percent: number | null;
+  speed_bps: number;
+  eta_seconds: number | null;
 }
 
 export interface LocalModelsStatus {
@@ -21,6 +48,26 @@ export interface LocalModelsStatus {
   vad_ready: boolean;
   downloading?: boolean;
   last_error?: string | null;
+  progress?: DownloadProgressInfo | null;
+}
+
+export interface GpuModelsStatus {
+  asr_ready: boolean;
+  punc_ready: boolean;
+  speaker_ready: boolean;
+  all_ready: boolean;
+  cache_dir: string;
+  downloading?: boolean;
+  last_error?: string | null;
+  stage_message?: string;
+  progress?: DownloadProgressInfo | null;
+}
+
+export interface GpuSetupInfo {
+  python_exe: string;
+  project_root: string;
+  commands_cn: string[];
+  commands_official: string[];
 }
 
 export interface LanguagePreset {
@@ -49,10 +96,37 @@ export interface AudioChannelsConfig {
   enable_loopback: boolean;
 }
 
+export interface QuickAnswerRoleConfig {
+  role_name: string;
+  role_prompt: string;
+}
+
+export interface StorageLocationInfo {
+  data_dir: string;
+  default_data_dir: string;
+  is_custom: boolean;
+  db_path: string;
+  export_dir: string;
+  models_dir: string;
+}
+
+export interface StorageLocationUpdateResult {
+  ok: boolean;
+  data_dir: string;
+  default_data_dir: string;
+  is_custom: boolean;
+  migrated_existing: boolean;
+  copied_files: number;
+  copied_bytes: number;
+  source_dir: string;
+}
+
 export interface AppConfigPayload {
   runtime_mode: RuntimeMode;
   capabilities: HardwareCapabilities;
   models: LocalModelsStatus;
+  gpu_models?: GpuModelsStatus;
+  gpu_setup?: GpuSetupInfo;
   asr: {
     provider: ASRProviderName;
     device: string;
@@ -69,6 +143,7 @@ export interface AppConfigPayload {
   };
   llm: {
     active_profile: string;
+    enable_incremental_summary?: boolean;
     summary_interval_seconds: number;
     summary_detail_level: DetailLevel;
     detail_level_presets: DetailLevelPreset[];
@@ -86,6 +161,8 @@ export interface AppConfigPayload {
     registry_match_threshold: number;
   };
   audio?: AudioChannelsConfig;
+  quick_answer?: QuickAnswerRoleConfig;
+  storage?: StorageLocationInfo;
 }
 
 export interface RegisteredVoiceprint {
@@ -93,4 +170,28 @@ export interface RegisteredVoiceprint {
   display_name: string;
   role: string;
   sample_count: number;
+}
+
+export interface McpToolSummary {
+  name: string;
+  description: string;
+}
+
+export interface McpResourceSummary {
+  uri: string;
+  name: string;
+  description: string;
+  mimeType: string;
+}
+
+export interface McpConnectionInfo {
+  enabled: boolean;
+  endpoint_path: string;
+  http_url: string;
+  auth_required: boolean;
+  stdio_command: string;
+  stdio_args: string[];
+  project_root: string;
+  tools: McpToolSummary[];
+  resources: McpResourceSummary[];
 }

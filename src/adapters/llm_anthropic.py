@@ -55,13 +55,31 @@ class AnthropicLLMProvider:
         }
 
     def _build_payload(self, system_prompt: str, user_prompt: str, stream: bool) -> dict:
+        return self._build_chat_payload(
+            system_prompt=system_prompt,
+            messages=[{"role": "user", "content": user_prompt}],
+            stream=stream,
+        )
+
+    def _build_chat_payload(
+        self,
+        system_prompt: str,
+        messages: list[dict[str, str]],
+        stream: bool,
+    ) -> dict:
+        normalized_messages = [
+            {"role": str(m["role"]), "content": str(m["content"])}
+            for m in messages
+            if str(m.get("role", "")) in ("user", "assistant")
+            and str(m.get("content", "")).strip()
+        ]
         return {
             "model": self._profile.model,
             "system": system_prompt,
             "max_tokens": self._profile.max_tokens,
             "temperature": self._profile.temperature,
             "stream": stream,
-            "messages": [{"role": "user", "content": user_prompt}],
+            "messages": normalized_messages,
         }
 
     async def complete(self, system_prompt: str, user_prompt: str) -> str:
@@ -84,8 +102,20 @@ class AnthropicLLMProvider:
 
     async def stream_complete(self, system_prompt: str, user_prompt: str) -> AsyncIterator[str]:
         """Yield incremental text deltas from an Anthropic Messages SSE stream."""
+        async for delta in self.stream_chat(
+            system_prompt,
+            [{"role": "user", "content": user_prompt}],
+        ):
+            yield delta
+
+    async def stream_chat(
+        self,
+        system_prompt: str,
+        messages: list[dict[str, str]],
+    ) -> AsyncIterator[str]:
+        """Yield incremental text deltas from a multi-turn Anthropic Messages SSE stream."""
         url = _normalize_anthropic_endpoint(self._profile.base_url)
-        payload = self._build_payload(system_prompt, user_prompt, stream=True)
+        payload = self._build_chat_payload(system_prompt, messages, stream=True)
 
         async with httpx.AsyncClient(timeout=self._timeout, transport=self._transport) as client:
             async with client.stream("POST", url, headers=self._headers(), json=payload) as resp:

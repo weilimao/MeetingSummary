@@ -1,0 +1,17 @@
+{
+  "$schema": "https://wails.io/schemas/config.v2.json",
+  "name": "TXHYMeetingSummary",
+  "outputfilename": "TXHYMeetingSummary",
+  "frontend:dir": "frontend",
+  "author": {
+    "name": "weilimao",
+    "email": "2729547911@qq.com"
+  },
+  "info": {
+    "companyName": "TXHYMeetingSummary",
+    "productName": "AI 会议笔记",
+    "productVersion": "0.1.0",
+    "copyright": "Copyright © 2026 TXHYMeetingSummary",
+    "comments": "AI 会议笔记桌面端 (通用无独显模式 + 实时纪要)"
+  }
+}

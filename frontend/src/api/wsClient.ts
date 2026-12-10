@@ -1,42 +1,55 @@
 import type { WsDomainEvent } from "../types/events";
 
-export function subscribeEvents(onEvent: (evt: WsDomainEvent) => void): () => void {
-  let disposed = false;
-  let ws: WebSocket | null = null;
-  let reconnectTimer: number | null = null;
+type EventHandler = (evt: WsDomainEvent) => void;
 
-  const connect = () => {
-    if (disposed) return;
-    const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
-    const socket = new WebSocket(`${proto}//${window.location.host}/ws/events`);
-    ws = socket;
+const subscribers = new Set<EventHandler>();
+let sharedSocket: WebSocket | null = null;
+let reconnectTimer: number | null = null;
 
-    socket.onmessage = (raw) => {
-      try {
-        const parsed = JSON.parse(String(raw.data)) as WsDomainEvent;
-        onEvent(parsed);
-      } catch {
-        // Ignore malformed WebSocket payloads.
+function ensureConnected() {
+  if (sharedSocket || subscribers.size === 0) return;
+  const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+  const socket = new WebSocket(`${proto}//${window.location.host}/ws/events`);
+  sharedSocket = socket;
+
+  socket.onmessage = (raw) => {
+    try {
+      const parsed = JSON.parse(String(raw.data)) as WsDomainEvent;
+      for (const handler of Array.from(subscribers)) {
+        handler(parsed);
       }
-    };
-
-    socket.onclose = () => {
-      if (!disposed) {
-        reconnectTimer = window.setTimeout(connect, 3000);
-      }
-    };
+    } catch {
+      // Ignore malformed WebSocket payloads.
+    }
   };
 
-  connect();
+  socket.onclose = () => {
+    sharedSocket = null;
+    if (subscribers.size > 0) {
+      reconnectTimer = window.setTimeout(ensureConnected, 3000);
+    }
+  };
+}
+
+function teardownIfUnused() {
+  if (subscribers.size > 0) return;
+  if (reconnectTimer !== null) {
+    window.clearTimeout(reconnectTimer);
+    reconnectTimer = null;
+  }
+  if (sharedSocket) {
+    sharedSocket.onclose = null;
+    sharedSocket.close();
+    sharedSocket = null;
+  }
+}
+
+export function subscribeEvents(onEvent: EventHandler): () => void {
+  subscribers.add(onEvent);
+  ensureConnected();
 
   return () => {
-    disposed = true;
-    if (reconnectTimer !== null) {
-      window.clearTimeout(reconnectTimer);
-    }
-    if (ws) {
-      ws.onclose = null;
-      ws.close();
-    }
+    subscribers.delete(onEvent);
+    teardownIfUnused();
   };
 }

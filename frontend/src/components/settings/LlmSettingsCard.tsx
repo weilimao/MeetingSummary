@@ -1,5 +1,5 @@
 import { ApiOutlined, SaveOutlined } from "@ant-design/icons";
-import { Button, Card, Input, InputNumber, Select, Space, Typography } from "antd";
+import { Button, Card, Input, InputNumber, Select } from "antd";
 import { useEffect, useRef, useState } from "react";
 import type { AppConfigPayload, LLMProviderName } from "../../types/config";
 import type { DetailLevel } from "../../types/meeting";
@@ -205,20 +205,16 @@ export function LlmSettingsCard({
         </div>
       </div>
 
-      <Space style={{ marginTop: 14 }}>
+      <div className="settings-card-actions">
         <Button type="primary" icon={<SaveOutlined />} loading={saving} onClick={handleSave}>
           保存并启用
         </Button>
         <Button icon={<ApiOutlined />} loading={testing} onClick={handleTest}>
           测试连通性
         </Button>
-      </Space>
+      </div>
 
-      {feedback && (
-        <Typography.Paragraph type="secondary" style={{ marginTop: 10, marginBottom: 0, fontSize: 12 }}>
-          {feedback}
-        </Typography.Paragraph>
-      )}
+      {feedback && <div className="settings-feedback">{feedback}</div>}
     </Card>
   );
 }

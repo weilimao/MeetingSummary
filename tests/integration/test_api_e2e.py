@@ -54,6 +54,9 @@ class _FakeLLMProvider:
         return "mock-gpt"
 
     async def complete(self, system_prompt: str, user_prompt: str) -> str:
+        if "本时段新增会议对话" in user_prompt:
+            assert "发言人 1" in user_prompt or "张工(后端)" in user_prompt
+            return "- **新增结论**：确认前后端周三联调，前端周四开始接入。"
         assert "张工(后端)" in user_prompt
         return "## 1. 会议概览\n确认了前后端联调排期。\n\n## 2. 待办\n- 张工(后端): 周三前完成接口"
 
@@ -144,6 +147,7 @@ def test_meeting_lifecycle_and_summary(tmp_path: Path, monkeypatch: pytest.Monke
         stop_body = stop_resp.json()
         assert stop_body["saved"] is True
         assert stop_body["turn_count"] == 2
+        assert stop_body["incremental_summary_count"] == 1
         assert stop_body["meeting"]["title"] == "周会同步-已保存终版"
         assert stop_body["archive_path"] is not None
         assert Path(stop_body["archive_path"]).exists()
@@ -715,3 +719,189 @@ def test_import_exported_markdown_and_qa(tmp_path: Path) -> None:
 
         del_resp = client.delete(f"/api/meetings/{new_id}")
         assert del_resp.status_code == 200
+
+
+def test_default_title_and_auto_naming(tmp_path: Path) -> None:
+    """Verify default `会议 + 时间` naming on start and async AI title generation on stop."""
+    import re
+    import time
+
+    class _TitleE2ELLM:
+        @property
+        def provider_name(self) -> str:
+            return "openai"
+
+        @property
+        def model_name(self) -> str:
+            return "mock-title-gpt"
+
+        async def complete(self, system_prompt: str, user_prompt: str) -> str:
+            if "生成本次会议的核心主题名称" in user_prompt or "生成本次会议的核心主题名称" in system_prompt:
+                return "会议主题：支付回调幂等改造对齐会"
+            return "- 确认周三完成联调"
+
+        async def stream_complete(self, system_prompt: str, user_prompt: str) -> AsyncIterator[str]:
+            yield "ok"
+
+    cfg = AppConfig(
+        storage=StorageConfig(
+            db_path=str(tmp_path / "naming_e2e.db"),
+            export_dir=str(tmp_path / "exports"),
+        ),
+        audio=AudioConfig(
+            vad_min_speech_ms=200,
+            vad_silence_ms=200,
+            vad_energy_threshold=0.01,
+        ),
+        asr=ASRConfig(enable_speech_gate=False),
+        speaker=SpeakerConfig(enabled=False),
+        llm=LLMConfig(
+            active_profile="openai_default",
+            profiles={"openai_default": LLMProfileConfig(api_key="sk-mock")},
+        ),
+    )
+    fake_audio = _FakeAudioSource()
+    container = AppContainer.create(
+        config=cfg,
+        config_path=tmp_path / "config.yaml",
+        audio_source=fake_audio,
+        asr_engine=_FakeASREngine(),
+        llm_provider=_TitleE2ELLM(),
+        speech_gate=SileroSpeechGate("unused.onnx", enabled=False),
+    )
+    app = create_app(container=container)
+
+    with TestClient(app) as client:
+        # 1. Start without title -> defaults to `会议 YYYY-MM-DD HH:mm`
+        start_resp = client.post("/api/meetings/start", json={})
+        assert start_resp.status_code == 200
+        started_meeting = start_resp.json()["meeting"]
+        meeting_id = started_meeting["meeting_id"]
+        assert re.match(r"^会议 \d{4}-\d{2}-\d{2} \d{2}:\d{2}$", started_meeting["title"])
+
+        assert fake_audio.callback is not None
+        fake_audio.callback(_voiced_chunk(AudioChannel.REMOTE_LOOPBACK, 0.9, 0))
+        fake_audio.callback(_voiced_chunk(AudioChannel.REMOTE_LOOPBACK, 0.9, 200))
+        fake_audio.callback(_silence_chunk(AudioChannel.REMOTE_LOOPBACK, 400))
+
+        # 2. Stop without custom title -> schedules async AI auto-naming
+        stop_resp = client.post("/api/meetings/stop", json={})
+        assert stop_resp.status_code == 200
+        stop_body = stop_resp.json()
+        assert stop_body["auto_naming_scheduled"] is True
+
+        # Wait briefly for background task to update SQLite & export archive
+        final_title = ""
+        for _ in range(30):
+            detail = client.get(f"/api/meetings/{meeting_id}").json()
+            final_title = detail["meeting"]["title"]
+            if final_title == "支付回调幂等改造对齐会":
+                break
+            time.sleep(0.05)
+
+        assert final_title == "支付回调幂等改造对齐会"
+        archive_files = list((tmp_path / "exports").glob(f"*_{meeting_id}.md"))
+        assert len(archive_files) == 1
+        assert "支付回调幂等改造对齐会" in archive_files[0].name
+
+        # 3. Custom title must NOT be overwritten on stop
+        custom_start = client.post("/api/meetings/start", json={"title": "人工指定周会"})
+        assert custom_start.status_code == 200
+        fake_audio.callback(_voiced_chunk(AudioChannel.LOCAL_MIC, 0.2, 600))
+        fake_audio.callback(_silence_chunk(AudioChannel.LOCAL_MIC, 800))
+        custom_stop = client.post("/api/meetings/stop", json={"title": "人工指定周会"})
+        assert custom_stop.status_code == 200
+        assert custom_stop.json()["auto_naming_scheduled"] is False
+        assert custom_stop.json()["meeting"]["title"] == "人工指定周会"
+
+
+def test_qa_followup_context_endpoints(tmp_path: Path) -> None:
+    """Verify single-meeting and merged Q&A SSE endpoints accept multi-turn history."""
+    from src.adapters.sqlite_repo import SqliteStorageRepo
+    from src.shared.models import MeetingSession, MeetingStatus, MeetingSummary, TranscriptTurn
+
+    class _FollowupChatLLM(_FakeLLMProvider):
+        def __init__(self) -> None:
+            self.seen_chats: list[list[dict[str, str]]] = []
+
+        async def stream_chat(
+            self, system_prompt: str, messages: list[dict[str, str]]
+        ) -> AsyncIterator[str]:
+            self.seen_chats.append(messages)
+            yield "结合上下文：他周四交付。"
+
+    db_path = tmp_path / "followup_e2e.db"
+    seed_repo = SqliteStorageRepo(db_path)
+    seed_repo.initialize()
+    seed_repo.create_meeting(
+        MeetingSession("m_f1", "需求对齐", MeetingStatus.ENDED, "2026-12-10T09:00:00Z")
+    )
+    seed_repo.save_turn(
+        TranscriptTurn(
+            "tf_1", "m_f1", AudioChannel.REMOTE_LOOPBACK, "r1", "李工", "后端", "接口周四交付。", 0, 1000
+        )
+    )
+    seed_repo.save_summary(MeetingSummary("m_f1", False, "## 结论\n李工负责接口，周四交付。", "mock", "openai", 1))
+    seed_repo.create_meeting(
+        MeetingSession("m_f2", "测试对齐", MeetingStatus.ENDED, "2026-12-10T11:00:00Z")
+    )
+    seed_repo.save_summary(MeetingSummary("m_f2", False, "## 结论\n周五验收。", "mock", "openai", 1))
+    seed_repo.close()
+
+    llm = _FollowupChatLLM()
+    cfg = AppConfig(
+        storage=StorageConfig(db_path=str(db_path), export_dir=str(tmp_path / "exports"))
+    )
+    container = AppContainer.create(
+        config=cfg,
+        config_path=tmp_path / "config.yaml",
+        audio_source=_FakeAudioSource(),
+        asr_engine=_FakeASREngine(),
+        llm_provider=llm,
+        speech_gate=SileroSpeechGate("unused.onnx", enabled=False),
+    )
+    app = create_app(container=container)
+
+    with TestClient(app) as client:
+        single_resp = client.post(
+            "/api/meetings/m_f1/qa/stream",
+            json={
+                "question": "他什么时候交付？",
+                "source_kind": "turns",
+                "history": [
+                    {"role": "user", "content": "谁负责接口？"},
+                    {"role": "assistant", "content": "李工负责接口。"},
+                ],
+            },
+        )
+        assert single_resp.status_code == 200
+        assert "结合上下文：他周四交付" in single_resp.text
+        assert len(llm.seen_chats[-1]) == 3
+        assert "李工" in llm.seen_chats[-1][0]["content"]
+
+        merged_resp = client.post(
+            "/api/meetings/merged/qa/stream",
+            json={
+                "meeting_ids": ["m_f1", "m_f2"],
+                "question": "哪天验收？",
+                "history": [
+                    {"role": "user", "content": "接口周几交付？"},
+                    {"role": "assistant", "content": "周四交付。"},
+                ],
+            },
+        )
+        assert merged_resp.status_code == 200
+        assert "结合上下文：他周四交付" in merged_resp.text
+        assert len(llm.seen_chats[-1]) == 3
+        assert "需求对齐" in llm.seen_chats[-1][0]["content"]
+        assert "测试对齐" in llm.seen_chats[-1][0]["content"]
+
+        # Reject invalid history role via Pydantic validation
+        bad_resp = client.post(
+            "/api/meetings/m_f1/qa/stream",
+            json={
+                "question": "test",
+                "history": [{"role": "system", "content": "bad"}],
+            },
+        )
+        assert bad_resp.status_code == 422

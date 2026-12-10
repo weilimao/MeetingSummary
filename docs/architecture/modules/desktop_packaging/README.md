@@ -1,0 +1,127 @@
+# 业务模块说明：Windows 桌面端与安装包构建 (desktop_packaging)
+
+> **所属业务域**: Desktop Packaging  
+> **维护状态**: 活跃维护 (Active)  
+> **最后更新日期**: 2026-12-10
+
+---
+
+## 1. 模块定位与业务职责 (Module Scope & Responsibility)
+基于 Wails v2 (Go) 桌面壳、PyInstaller 后端 Sidecar 与 NSIS 安装包提供原生桌面窗口、系统托盘、单实例唤醒、用户数据路径隔离及按需模型下载能力。
+
+---
+
+## 2. 核心业务流程与交互时序 (Business Flow & Sequence)
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor User as 桌面用户
+    participant Shell as TXHYMeetingSummary.exe (Wails v2)
+    participant Lock as singleinstance / tray
+    participant Sidecar as backend/txhy-server.exe (FastAPI)
+    participant AppData as "%APPDATA%/TXHYMeetingSummary"
+
+    User->>Shell: 启动桌面端
+    Shell->>Lock: TryLock("TXHYMeetingSummary-Desktop")
+    alt 已有实例运行
+        Lock-->>User: 激活已有窗口并退出新进程
+    else 首次实例
+        Shell->>Sidecar: CREATE_NO_WINDOW + JobObject 启动 (--host 127.0.0.1 --port 8765)
+        Sidecar->>AppData: 首次从 config.example.yaml 初始化配置，挂载 data/ 与 models/
+        Shell->>Sidecar: 轮询 GET /health
+        Sidecar-->>Shell: 200 {"status": "ok"}
+        Shell-->>User: WebView2 携带 #txhy_ctl & #txhy_token 跳转 http://127.0.0.1:<port>
+    end
+    User->>Shell: 「AI 快速回答」点击「浮窗模式」
+    Shell->>Shell: 校验 X-Desktop-Token 与 Origin 白名单 (127.0.0.1)
+    Shell->>Shell: WindowController 置顶 420x680 靠右 + SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)
+    User->>Shell: 打开「关于」页签检查/下载更新
+    Shell->>Shell: update.Manager 查询 GitHub Releases (weilimao/MeetingSummary) 并流式缓存至 %LOCALAPPDATA%
+    User->>Shell: 点击「立即安装」
+    Shell->>Shell: SHA256 校验通过后 ShellExecuteW("runas", "/S") 拉起 NSIS
+    Shell->>Lock: 触发 QuitApp() 优雅停机 Sidecar
+    Lock-->>User: NSIS 清理旧 backend 覆盖安装并自动重启新版
+    User->>Lock: 托盘点击「退出程序」
+    Lock->>Sidecar: POST /api/system/shutdown (X-Shutdown-Token)
+    Sidecar-->>Lock: AppContainer.shutdown() 落盘收口并退出
+```
+
+### 已知限制与注意事项
+- **安全约束**：窗口控制 HTTP 服务仅绑定 `127.0.0.1` 随机端口，启动生成随机 24 字节 `X-Desktop-Token`，仅放行当前后端 URL 的 `Origin`，不扩大 Wails `BindingsAllowedOrigins`。
+- **多屏定位限制**：`winc.ControlBase.SetPos` 以当前显示器工作区偏移定位，而 `WindowGetPosition` 返回虚拟屏绝对坐标，跨副屏退出浮窗恢复原位置时可能受虚拟屏原点偏移影响。
+- **已知问题**：桌面端启动页跳转至外部源（`http://127.0.0.1:<port>`）后页面不注入 `window.go`，因此 `StorageLocationCard` 中的 `window.go.main.App.SelectDataDirectory` 分支实际会回退至后端目录选择接口（本次未改动）。
+
+---
+
+## 3. 已实现功能特性清单 (Implemented Features)
+
+<!-- FEATURE_LIST_START -->
+### Windows 桌面端打包与按需模型下载安装包
+- **实现时间**: 2026-12-09
+- **业务功能概述**: 新增 src/shared/paths.py 实现只读打包资源与 %APPDATA% 用户数据目录隔离；main.py 与 routes_config.py 适配 --mcp-stdio、--host/--port、is_frozen 探测与受 Token 保护的 POST /api/system/shutdown 优雅停机；新建 desktop/ (Wails v2 Go 桌面壳：单实例互斥、系统托盘最小化/恢复/退出、JobObject 子进程管理) 及 build/txhy-server.spec、build/installer.nsi、scripts/build_desktop.ps1，输出不含离线模型的轻量化 Windows 安装包 TXHYMeetingSummary-amd64-installer.exe，由用户在客户端界面一键下载所需模型。
+- **核心入口/代码关联**: `src/shared/paths.py, main.py, desktop/main.go, desktop/app.go, desktop/internal/sidecar/manager.go, build/txhy-server.spec, build/installer.nsi, scripts/build_desktop.ps1`
+
+### 自定义数据存储文件夹与热切换迁移
+- **实现时间**: 2026-12-09
+- **业务功能概述**: 新增 data_location.json 路径指针与 src/core/storage_migrator.py，支持在「API & 声纹库」SettingsPanel 新增的 StorageLocationCard 中指定或通过原生 Windows 文件夹框选择数据存储位置，勾选迁移现有数据时先对 SqliteStorageRepo 执行 WAL checkpoint 与关闭锁，原子拷贝 config.yaml（同步还原相对路径）、data/（会议库与 Markdown 归档）及 models/（已下载离线模型），并通过 AppContainer.rebuild_for_data_directory 保持 EventBus 原地热切换；Wails 系统托盘同步支持打开自定义目录，同步重打安装包与 frontend/dist。
+- **核心入口/代码关联**: `src/shared/paths.py, src/shared/config.py, src/core/storage_migrator.py, src/api/container.py, src/api/routes_config.py, frontend/src/components/settings/StorageLocationCard.tsx, desktop/app.go`
+
+### 快捷浮窗窗口控制与屏幕共享隐藏
+- **实现时间**: 2026-12-10
+- **业务功能概述**: 新增 desktop/internal/windowctl 包提供本地回环窗口控制服务（127.0.0.1 随机端口、X-Desktop-Token 随机令牌校验与当前后端 Origin 白名单）及 WindowController，实现快速回答浮窗（420x680 靠当前屏幕右侧置顶、保存/恢复原窗口几何与最大化状态）和基于 Win32 SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE=0x11) 的屏幕共享隐藏（含 Win10 2004/build>=19041 检测与读回校验）；Wails 主窗口注册专用类名 TXHYMeetingSummaryWindow，App.GetDesktopBridge() 经启动页 URL hash 向外部源 React 注入控制凭据；需通过 scripts/build_desktop.ps1 完整打包并实测屏幕共享隐藏效果。
+- **核心入口/代码关联**: `desktop/internal/windowctl/constants.go, desktop/internal/windowctl/controller.go, desktop/internal/windowctl/wails_ops.go, desktop/internal/windowctl/affinity_windows.go, desktop/internal/windowctl/server.go, desktop/main.go, desktop/app.go, desktop/frontend/index.html`
+
+### 双击打包入口 build_desktop.bat
+- **实现时间**: 2026-12-10
+- **业务功能概述**: 在项目根目录新增 UTF-8 无 BOM + CRLF 编码的 Windows 批处理脚本 build_desktop.bat，支持双击运行或透传 -SkipFrontendBuild / -KeepWorkDirs 等参数调用 scripts/build_desktop.ps1；运行前自动校验 npm 与脚本存在性、在 PATH 缺失时自动补充 %USERPROFILE%\go\bin（wails.exe），并在构建完成后输出安装包路径与退出码并暂停提示。
+- **核心入口/代码关联**: `build_desktop.bat, scripts/build_desktop.ps1`
+
+### GitHub Actions 自动发布与桌面端应用内静默更新
+- **实现时间**: 2026-12-10
+- **业务功能概述**: 修正 .gitignore 跟踪 build/txhy-server.spec 与 build/installer.nsi，新增 .github/workflows/build.yml、release-notes.md 与 scripts/extract_release_notes.ps1 支持 v* Tag 自动构建 Windows 安装包并发布 GitHub Release；新增 desktop/version.go 与 desktop/internal/update 包（系统代理、语义版本对比、%LOCALAPPDATA% 缓存与 SHA256 校验、ShellExecuteW runas /S 静默安装），通过 windowctl.Server.Mount 暴露受 X-Desktop-Token 保护的 /api/app/info、/api/app/open-url 与 /api/update/* 接口；installer.nsi 增加锁等待、清理旧 backend 与静默升级自启逻辑，sidecar 向后端注入 TXHY_APP_VERSION。
+- **核心入口/代码关联**: `.github/workflows/build.yml, .gitignore, release-notes.md, scripts/extract_release_notes.ps1, scripts/build_desktop.ps1, build/installer.nsi, build/txhy-server.spec, desktop/version.go, desktop/update_wiring.go, desktop/main.go, desktop/app.go, desktop/internal/update/, desktop/internal/windowctl/server.go, desktop/internal/sidecar/manager.go`
+
+<!-- FEATURE_LIST_END -->
+
+---
+
+## 4. 关键设计、类与核心接口 (Core Interfaces & Domain Models)
+
+| 分类 (Type) | 符号/类名 (Symbol / Class) | 代码路径 (Code Path) | 职责简述 (Role) |
+| :--- | :--- | :--- | :--- |
+<!-- SYMBOL_TABLE_START -->
+| 路径隔离与目录指针 | `is_frozen`, `get_bundle_root`, `get_data_root`, `load_custom_data_dir`, `save_custom_data_dir`, `to_portable_data_path`, `ensure_user_config_file` | `src/shared/paths.py`, `src/shared/config.py` | 分离只读资源目录（`_MEIPASS`）与可写用户目录，支持 `data_location.json` 自定义存储目录持久化及 `config.yaml` 相对路径还原 |
+| 数据迁移与热切换 | `validate_target_directory`, `migrate_data_directory`, `AppContainer.rebuild_for_data_directory`, `SqliteStorageRepo.checkpoint`, `update_storage_location`, `browse_storage_directory` | `src/core/storage_migrator.py`, `src/api/container.py`, `src/adapters/sqlite_repo.py`, `src/api/routes_config.py` | 执行 SQLite WAL `checkpoint` 落盘后安全迁移 `config.yaml`、`data/` 与 `models/`，校验权限与父子目录冲突并保持 `EventBus` 原地热切换容器 |
+| 后端 CLI 与优雅停机 | `build_arg_parser`, `main`, `graceful_shutdown` (`POST /api/system/shutdown`) | `main.py`, `src/api/server.py` | 支持 `--host`/`--port`/`--mcp-stdio` 子命令、无黑窗日志重定向及受 `TXHY_SHUTDOWN_TOKEN` 校验的优雅停机 |
+| 桌面壳与进程守护 | `App` (`OpenDataDir`, `SelectDataDirectory`, `GetDesktopBridge`, `OpenExternalURL`), `sidecar.Manager`, `tray.SetupTray`, `singleinstance.TryLock` | `desktop/main.go`, `desktop/app.go`, `desktop/internal/` | Wails v2 WebView2 窗口（类名 `TXHYMeetingSummaryWindow`）、Named Mutex 单实例激活、系统托盘读取 `data_location.json` 打开当前存储目录、启动页 hash 传递控制凭据、向 Sidecar 注入 `TXHY_APP_VERSION` 及 JobObject 子进程清理 |
+| 浮窗控制与防截屏 | `windowctl.Controller`, `windowctl.WindowController`, `windowctl.CaptureGuard`, `windowctl.Server` (`Mount`) | `desktop/internal/windowctl/` | 127.0.0.1 回环 HTTP 服务（`X-Desktop-Token` + Origin 校验）、`Mount` 扩展路由挂载、保存/恢复窗口几何与置顶、Win10 2004+ `SetWindowDisplayAffinity(0x11)` 屏幕共享隐藏与读回校验 |
+| 自动更新与版本流水线 | `resolveAppVersion`, `update.Manager`, `update.GitHubSource`, `update.ShellInstaller`, `update.Routes`, `update.OpenURLHandler`, `.github/workflows/build.yml`, `extract_release_notes.ps1` | `desktop/version.go`, `desktop/update_wiring.go`, `desktop/internal/update/`, `.github/workflows/build.yml`, `scripts/extract_release_notes.ps1`, `release-notes.md` | Tag `v*` 自动在 `windows-latest` 打包并发布 GitHub Release；支持 Windows 系统代理、GitHub 最新版本检查、`%LOCALAPPDATA%` 缓存与 SHA256 校验、`/S` 静默升级与自启及白名单外链打开 |
+| 打包构建流水线 | `txhy-server.spec`, `installer.nsi`, `build_desktop.ps1`, `build_desktop.bat` | `build/txhy-server.spec`, `build/installer.nsi`, `scripts/build_desktop.ps1`, `build_desktop.bat`（项目根目录） | PyInstaller `--onedir` 冻结（内置 `release-notes.md`，排除 `models/`、`data/`、`config.yaml`）+ Wails (`-ldflags` 注入版本) + NSIS 静默自启安装包构建；根目录 `build_desktop.bat` 双击入口 |
+<!-- SYMBOL_TABLE_END -->
+
+---
+
+## 5. 模块依赖与外部交互 (Dependencies & Interactions)
+
+- **上游调用方 (Inbound Callers)**:
+  - Windows 桌面用户双击安装与启动（[installer.nsi](file:///e:/GPT/TXHYMeetingSummary/build/installer.nsi) / [desktop/main.go](file:///e:/GPT/TXHYMeetingSummary/desktop/main.go)）
+  - 外部 MCP 客户端（通过 `--mcp-stdio` 参数调用冻结后端）
+- **下游依赖组件 (Outbound Dependencies)**:
+  - `web_ui`（FastAPI 托管 `frontend/dist` 与 `/api/config`、`ModelDownloadManager` 按需下载模型）
+  - `meeting_mcp`（通过 `main.py --mcp-stdio` 复用 `src/mcp_stdio.py`）
+- **跨模块交互规范**:
+  - 严禁将开发环境 `config.yaml`、`data/` 或 `models/` 打入安装包；源码直跑与测试模式下路径行为保持原样。
+
+---
+
+## 6. 模块变更历史 (Change History)
+
+<!-- MODULE_CHANGELOG_START -->
+- `2026-12-10`: 实现业务功能点【GitHub Actions 自动发布与桌面端应用内静默更新】。
+- `2026-12-10`: 实现业务功能点【双击打包入口 build_desktop.bat】。
+- `2026-12-10`: 实现业务功能点【快捷浮窗窗口控制与屏幕共享隐藏】。
+- `2026-12-09`: 实现业务功能点【自定义数据存储文件夹与热切换迁移】。
+- `2026-12-09`: 实现业务功能点【Windows 桌面端打包与按需模型下载安装包】。
+- `2026-12-09`: 初始化业务模块架构说明文档。
+<!-- MODULE_CHANGELOG_END -->

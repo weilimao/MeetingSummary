@@ -2,7 +2,7 @@
 
 > **所属业务域**: Web Presentation  
 > **维护状态**: 活跃维护 (Active)  
-> **最后更新日期**: 2026-12-08
+> **最后更新日期**: 2026-12-10
 
 ---
 
@@ -104,6 +104,81 @@ sequenceDiagram
 - **业务功能概述**: SummaryPanel 新增 qaCollapsed 局部折叠状态，在跨会议联合问答提示或单场回答框顶部提供收起按钮，将联合问答提示与 AI 回答整体折叠为单行紧凑状态条并保留底部输入框、已合并内容及回答状态，支持点击展开或发送新提问/加载新合并上下文时自动恢复展开。
 - **核心入口/代码关联**: `frontend/src/components/summary/SummaryPanel.tsx, frontend/src/styles/global.css`
 
+### 历史/已结束会议内容展示退出查看
+- **实现时间**: 2026-12-08
+- **业务功能概述**: useMeetingWorkspace 抽取 resetWorkspaceState 并新增 closeCurrentMeeting（含 SSE 流 AbortController 中止保护与监听态拦截），在 TopControlBar 与 HistoryPanel 当前高亮卡片同步提供「退出查看」按钮，支持一键退出单场会议内容展示恢复空白工作台且不误清跨会议联合问答上下文。
+- **核心入口/代码关联**: `frontend/src/hooks/useMeetingWorkspace.ts, frontend/src/components/layout/TopControlBar.tsx, frontend/src/components/history/HistoryPanel.tsx, frontend/src/App.tsx`
+
+### MCP 接入状态与安装使用指南卡片
+- **实现时间**: 2026-12-09
+- **业务功能概述**: 新增 GET /api/config/mcp 接口动态返回本机 Streamable HTTP URL、Python 解释器路径、项目 cwd 与工具清单；在顶层独立「MCP 使用指南」Tab（窄屏为「MCP」）渲染 McpGuideCard，提供「一键复制给 AI 帮我装 MCP」提示词文案、HTTP 与 Stdio JSON 配置、接入步骤与提问示例，所有复制按钮均具备全局成功气泡提示与 2 秒按钮反馈，同步更新 frontend/dist 构建产物。
+- **核心入口/代码关联**: `src/api/routes_config.py, frontend/src/components/settings/McpGuideCard.tsx, frontend/src/components/layout/workbenchNav.tsx, frontend/src/App.tsx, frontend/src/hooks/useAppSettings.ts, frontend/src/api/configApi.ts`
+
+### 独立 MCP 使用指南页签、AI 一键安装文案与复制成功反馈
+- **实现时间**: 2026-12-09
+- **业务功能概述**: 在 workbenchNav 与 App 新增独立顶层「MCP 使用指南」Tab（窄屏为「MCP」），将 McpGuideCard 从 SettingsPanel 迁出独立展示；在卡片顶部新增「一键复制给 AI 帮我装 MCP」提示词文案区块（含动态 URL、Python 路径、cwd 与工具校验指引），并为卡片内所有复制按钮接入 AntD message.success 全局复制成功气泡与按钮 2 秒态反馈，同步构建 frontend/dist。
+- **核心入口/代码关联**: `frontend/src/components/layout/workbenchNav.tsx, frontend/src/App.tsx, frontend/src/components/settings/McpGuideCard.tsx, frontend/src/components/settings/SettingsPanel.tsx, frontend/src/styles/panels.css`
+
+### 通用会议纪要品牌与无平台化文案统一
+- **实现时间**: 2026-12-09
+- **业务功能概述**: 将页面 title、空白逐字稿引导、默认会议标题（AI 会议纪要）、ASR 热词示例及 McpGuideCard 一键安装 AI 提示文案全面去平台化为「AI 会议笔记（通用会议纪要助手）」与 ai-meeting-summary，保留既有运行环境兼容性。
+- **核心入口/代码关联**: `frontend/index.html, frontend/src/components/settings/McpGuideCard.tsx, frontend/src/components/transcript/TranscriptPanel.tsx, frontend/src/hooks/useMeetingWorkspace.ts, frontend/src/components/settings/HardwareAsrCard.tsx, start.bat`
+
+### 增量生成会议纪要开关与停止监听加载反馈
+- **实现时间**: 2026-12-09
+- **业务功能概述**: 拆分 SummaryHeaderControls 并在「实时增量纪要」旁新增默认开启的「增量生成」Switch（通过 PUT /api/config/summary 持久化）；关闭时禁用手动「实时增量纪要」按钮并更新空状态文案；TopControlBar 在停止监听排空与收尾增量生成期间展示「停止中...」loading 防连点状态，同步重建 frontend/dist。
+- **核心入口/代码关联**: `frontend/src/components/summary/SummaryHeaderControls.tsx, frontend/src/components/summary/SummaryPanel.tsx, frontend/src/components/layout/TopControlBar.tsx, frontend/src/hooks/useAppSettings.ts, frontend/src/hooks/useMeetingWorkspace.ts, frontend/src/App.tsx`
+
+### 历史记录界面重构、时间默认命名与 AI 命名实时同步
+- **实现时间**: 2026-12-09
+- **业务功能概述**: 重构 HistoryPanel 并拆分 HistoryCard：新增关键词搜索、全部/含纪要筛选、选中高亮批量工具栏、按日期分组时间轴（今天/昨天/具体日期）及四段式等高对齐卡片（时长徽章、柔和状态胶囊与单行对齐底栏）；前端默认标题改为 会议 YYYY-MM-DD HH:mm 并监听 meeting.title_updated 实时刷新顶栏、保存横幅与历史卡片，同步重建 frontend/dist。
+- **核心入口/代码关联**: `frontend/src/components/history/HistoryPanel.tsx, frontend/src/components/history/HistoryCard.tsx, frontend/src/styles/panels.css, frontend/src/utils/format.ts, frontend/src/hooks/useMeetingWorkspace.ts, frontend/src/components/layout/TopControlBar.tsx`
+
+### 生成完整会议纪要二次确认弹窗防误触
+- **实现时间**: 2026-12-09
+- **业务功能概述**: 新增 ConfirmGenerateSummaryModal 并接入 SummaryHeaderControls：点击「生成完整纪要」前弹出确认弹窗，展示当前会议主题、逐字稿发言条数（turnCount）与输出篇幅；若已存在完整纪要则提示将覆盖旧内容，取消不发起生成请求，确认后再流式执行 /summarize/stream，同步重建 frontend/dist。
+- **核心入口/代码关联**: `frontend/src/components/modals/ConfirmGenerateSummaryModal.tsx, frontend/src/components/summary/SummaryHeaderControls.tsx, frontend/src/components/summary/SummaryPanel.tsx, frontend/src/App.tsx`
+
+### 独立「AI 快速回答」Tab 与远程声音连续监听问答
+- **实现时间**: 2026-12-09
+- **业务功能概述**: 在 workbenchNav 与 App 新增独立「AI 快速回答」Tab（窄屏为「快速回答」）；新增 QuickAnswerListener 与 /api/quick-answer/{status,start,stop,stream,config}，支持专收远程 Loopback 音频（会议中复用多订阅键 pipeline_tap、待机开独立流）、VAD 自动断句转写推送 quick_answer.transcript，并自动/手动流式生成带外语译文与可复制话术的 AI 快速回答文案（默认通用助手，可选结合当前会议内容）；支持点击「重答」原地清空旧内容/报错并流式覆盖刷新、单卡删除，以及点击标题栏角色标签弹出 QuickAnswerRoleModal 自定义角色定位与背景偏好（写入 config.yaml 的 quick_answer 并通过 build_quick_answer_system_prompt 注入生成），同步更新 frontend/dist。
+- **核心入口/代码关联**: `src/core/quick_answer.py, src/api/routes_quick_answer.py, src/shared/config.py, src/core/meeting_pipeline.py, src/api/ws_stream.py, frontend/src/components/quickAnswer/QuickAnswerPanel.tsx, frontend/src/components/modals/QuickAnswerRoleModal.tsx, frontend/src/hooks/useQuickAnswer.ts, frontend/src/hooks/useAppSettings.ts, frontend/src/App.tsx`
+
+### 独显大模型 (GPU) 一键安装向导与独立界面模型下载
+- **实现时间**: 2026-12-09
+- **业务功能概述**: 新增 src/shared/gpu_installer.py 与根目录 install_gpu.bat，提供 NVIDIA 显卡与 ModelScope 模型缓存检测、一键安装脚本动态导出（GET /api/config/gpu/install-script）及独显大模型后台预下载（POST /api/config/gpu/models/download）；前端新增 GpuSetupModal（顶部直接展示 3 步直给式安装/下载教程与 4 项实时自检）并在切换 GPU 模式缺少依赖时自动引导，在 TopControlBar 与 HardwareAsrCard 支持界面一键下载独显模型与脚本，同步重建 frontend/dist。
+- **核心入口/代码关联**: `src/shared/gpu_installer.py, install_gpu.bat, src/api/routes_config.py, src/api/container.py, frontend/src/components/settings/GpuSetupModal.tsx, frontend/src/components/layout/TopControlBar.tsx, frontend/src/components/settings/HardwareAsrCard.tsx, frontend/src/App.tsx`
+
+### 历史记录全选切换与批量删除二次确认弹窗
+- **实现时间**: 2026-12-09
+- **业务功能概述**: 重构 HistoryPanel 批量选择栏：保留左侧「全选」Checkbox（覆盖含空记录在内的当前列表，支持半选态与二次点击取消全选）并移除冗余的「全选有内容」与「反选」按钮；新增 ConfirmBatchDeleteModal 与「批量删除」入口，删除前弹窗展示待删场次与自动跳过监听中场次提醒，确认后通过 useMeetingWorkspace.deleteMeetings 并发调用 DELETE /api/meetings/{id}、统一刷新列表并清理关联的联合问答上下文，同步重建 frontend/dist。
+- **核心入口/代码关联**: `frontend/src/components/history/HistoryPanel.tsx, frontend/src/components/modals/ConfirmBatchDeleteModal.tsx, frontend/src/hooks/useMeetingWorkspace.ts, frontend/src/App.tsx`
+
+### 「API & 声纹库」设置页排版优化
+- **实现时间**: 2026-12-10
+- **业务功能概述**: 采用铺满工作区宽度的双独立列布局（左列：AI 接口配置 + 团队声纹库；右列：硬件/离线模型/ASR + 数据与模型存储位置），窄屏（<1024px）自动折叠为单列；各卡片统一引入分区标题与虚线分隔、底部操作按钮栏（.settings-card-actions）与反馈提示样式（.settings-feedback）；VoiceprintCard 拆分为多人分离设置、录入新声纹与已注册声纹三分区并改用紧凑空状态；HardwareAsrCard 为离线 ONNX 模型下载按钮补全标签对齐下拉框；设置页样式独立抽离至 settings.css 并同步更新 frontend/dist。
+- **核心入口/代码关联**: `frontend/src/components/settings/SettingsPanel.tsx, frontend/src/components/settings/LlmSettingsCard.tsx, frontend/src/components/settings/HardwareAsrCard.tsx, frontend/src/components/settings/VoiceprintCard.tsx, frontend/src/components/settings/StorageLocationCard.tsx, frontend/src/styles/settings.css, frontend/src/styles/panels.css, frontend/src/main.tsx`
+
+### 快速回答快捷浮窗模式
+- **实现时间**: 2026-12-10
+- **业务功能概述**: 新增 desktopWindowBridge（消费 URL hash 凭据并持久化至 sessionStorage，浏览器无凭据时置灰降级）与 useFloatingMode Hook；在 QuickAnswerPanel 工具栏增加「浮窗模式」切换按钮，拆分共用 QuickAnswerCard 并新增紧凑浮窗视图 QuickAnswerFloatingView（显示「共享屏幕不可见」/「共享隐藏未生效」状态、复用 useQuickAnswer 远程收音与自动回答及最近 2 条识别），接入 App.tsx 浮窗分支与 quickAnswerFloating.css，同步构建 frontend/dist。
+- **核心入口/代码关联**: `frontend/src/desktop/desktopConfig.ts, frontend/src/desktop/desktopWindowBridge.ts, frontend/src/hooks/useFloatingMode.ts, frontend/src/components/quickAnswer/QuickAnswerCard.tsx, frontend/src/components/quickAnswer/QuickAnswerFloatingView.tsx, frontend/src/components/quickAnswer/QuickAnswerPanel.tsx, frontend/src/App.tsx, frontend/src/styles/quickAnswerFloating.css`
+
+### 离线 ONNX 与独显大模型实时下载进度展示
+- **实现时间**: 2026-12-10
+- **业务功能概述**: 新增线程安全 DownloadProgressTracker 追踪模型下载阶段、当前文件名、已下载/总字节数、百分比、EMA 速率与剩余时间；ModelDownloadManager 接入 httpx 分块流式字节采集、镜像回退计数复位与解压状态阶段提示；GpuModelDownloadManager 通过后台轮询线程监控 ModelScope 缓存目录字节增量与阶段切换；/api/config、/api/config/models/status 与 /api/config/gpu/models/status 统一返回 progress 负载；前端 useAppSettings 实现 800ms 实时轮询与页面重进续接，新增 ModelDownloadProgress 组件并接入 TopControlBar、HardwareAsrCard 与 GpuSetupModal，同步构建 frontend/dist。
+- **核心入口/代码关联**: `src/shared/download_progress.py, src/shared/model_manager.py, src/shared/gpu_installer.py, src/api/routes_config.py, frontend/src/hooks/useAppSettings.ts, frontend/src/components/settings/ModelDownloadProgress.tsx, frontend/src/components/layout/TopControlBar.tsx, frontend/src/components/settings/HardwareAsrCard.tsx, frontend/src/components/settings/GpuSetupModal.tsx`
+
+### 问答区「单次提问 / 追问模式」多轮上下文对话
+- **实现时间**: 2026-12-10
+- **业务功能概述**: 从 SummaryPanel 拆分独立 `SummaryQaPanel` 组件并新增 `Segmented` 模式切换（「单次提问」/「追问模式」）；`useMeetingWorkspace` 维护 `qaMode`、`qaTurns` 对话流与请求序列防竞态保护，在追问模式下将历史已完成轮次作为 `history` 随单场或跨会议合并提问流式发送，支持连续追问、展示「提问 / 追问 #N」标签、自动滚动、失败轮次隔离（「未计入上下文」）、一键「新对话」开启新线程，并在切换会议、启停或进出联合问答时自动重置对话状态；同步构建 `frontend/dist`。
+- **核心入口/代码关联**: `frontend/src/components/summary/SummaryQaPanel.tsx, frontend/src/components/summary/SummaryPanel.tsx, frontend/src/hooks/useMeetingWorkspace.ts, frontend/src/types/meeting.ts, frontend/src/App.tsx, frontend/src/styles/global.css`
+
+### 「关于」页签、更新日志与版本自动更新交互
+- **实现时间**: 2026-12-10
+- **业务功能概述**: 新增 src/shared/version.py、src/core/app_update.py、src/adapters/github_release.py 与 src/api/routes_system.py 提供 /api/system/{app-info,release-notes,update/check} 兜底接口；前端抽出 desktopHttp.ts 并新增 desktopUpdateBridge.ts 与 useAppUpdater Hook（启动静默检查、500ms 进度轮询、后台下载、桌面/浏览器双模式兼容）；在 workbenchNav 末位新增「关于」Tab（有新版本显示红点徽标）并新增 AboutPanel、UpdateModal、ReleaseNotesModal 与 about.css，同步构建 frontend/dist。
+- **核心入口/代码关联**: `src/shared/version.py, src/core/app_update.py, src/adapters/github_release.py, src/api/routes_system.py, src/api/server.py, frontend/src/desktop/desktopHttp.ts, frontend/src/desktop/desktopUpdateBridge.ts, frontend/src/hooks/useAppUpdater.ts, frontend/src/components/about/, frontend/src/components/layout/workbenchNav.tsx, frontend/src/App.tsx, frontend/src/styles/about.css`
+
 <!-- FEATURE_LIST_END -->
 
 ---
@@ -115,9 +190,14 @@ sequenceDiagram
 <!-- SYMBOL_TABLE_START -->
 | 前端模块 | `MarkdownRenderer` (`renderMarkdownToHtml`, `markdownToPlainText`) | `frontend/src/utils/markdown.ts` | 零依赖防 XSS 的本地 Markdown 解析与纯文本转换 |
 | 前端模块 | `Clipboard & Export` (`copyText`, `copyRichMarkdown`, `downloadMeetingArchive`) | `frontend/src/utils/clipboard.ts` | 剪贴板复制、Blob 下载与导出文件名解析 |
-| 状态 Hooks | `useMeetingWorkspace`, `useMergedAndVoiceQa`, `useAppSettings`, `useViewport`, `useSystemTheme` | `frontend/src/hooks/` | 会中/会后状态调度、联合问答与语音提问状态、WS/SSE 实时流、断点和系统主题响应式适配 |
-| 组件与服务入口 | `App`, `TopControlBar`, `buildWorkbenchNavItems`, `TranscriptPanel`, `SummaryPanel`, `HistoryPanel`, `SettingsPanel`, `RenameMeetingModal`, `MergedSummaryModal`, `_resolve_static_root` | `frontend/src/App.tsx`, `frontend/src/components/`, `src/api/server.py` | 全屏双栏/单列响应式工作台、保存横幅快捷改名、历史批量导入、多选合并与双纪要来源选择、问答区整体收起/展开、自适应撑高回答框及托管 |
-| 语音提问采集 | `QaVoiceRecorder`, `create_qa_router`, `MeetingPipeline.set_chunk_tap` | `src/core/qa_voice_recorder.py`, `src/api/routes_qa.py`, `src/core/meeting_pipeline.py` | 追问栏「听远程提问」按需录音（监听中走只读分片 Tap、待机开独立 Loopback 流）及 ASR 自动识别发送 |
+| 前端模块 | `desktopWindowBridge` (`createDesktopWindowBridge`, `resolveDesktopBridgeCredentials`, `consumeDesktopBridgeCredentials`), `desktopUpdateBridge` (`createDesktopUpdateBridge`), `createDesktopRequester` | `frontend/src/desktop/desktopWindowBridge.ts`, `frontend/src/desktop/desktopUpdateBridge.ts`, `frontend/src/desktop/desktopHttp.ts` | 桌面端 URL hash 窗口控制凭据消费与复用、回环 HTTP 公共请求器、`window` 与 `update` 桌面桥接（浏览器下不可用降级） |
+| 前端模块 | `Clipboard & Export` (`copyText`, `copyRichMarkdown`, `downloadMeetingArchive`) | `frontend/src/utils/clipboard.ts` | 剪贴板复制、Blob 下载与导出文件名解析 |
+| 状态 Hooks | `useMeetingWorkspace` (`closeCurrentMeeting`, `deleteMeetings`, `meeting.title_updated`, `qaMode`, `qaTurns`, `askQuestion`), `useMergedAndVoiceQa`, `useQuickAnswer` (`askQuickAnswer`, `retryQuickAnswer`, `removeCard`), `useFloatingMode`, `useAppSettings`, `useAppUpdater`, `useViewport`, `useSystemTheme` | `frontend/src/hooks/` | 会中/会后状态调度、单次/追问多轮对话历史管理、批量删除清理与单次刷新、AI 快速回答远程监听与文案流调度（含原地重答与单卡清理）、桌面浮窗状态同步与切换、应用版本信息与自动更新状态机（静默检查/轮询/后台下载）、动态时间默认标题与 AI 自动命名 WS 同步、单场退出复位与 SSE 中止保护、联合问答与语音提问状态、断点和系统主题响应式适配 |
+| 组件与服务入口 | `App`, `TopControlBar`, `buildWorkbenchNavItems`, `TranscriptPanel`, `SummaryPanel`, `SummaryQaPanel`, `SummaryHeaderControls`, `ConfirmGenerateSummaryModal`, `QuickAnswerPanel`, `QuickAnswerCard`, `QuickAnswerFloatingView`, `QuickAnswerRoleModal`, `HistoryPanel`, `HistoryCard`, `ConfirmBatchDeleteModal`, `SettingsPanel`, `LlmSettingsCard`, `VoiceprintCard`, `StorageLocationCard`, `HardwareAsrCard`, `ModelDownloadProgress`, `GpuSetupModal`, `McpGuideCard`, `AboutView`, `AboutPanel`, `UpdateModal`, `ReleaseNotesModal`, `AppUpdateDialogs`, `RenameMeetingModal`, `MergedSummaryModal`, `_resolve_static_root` | `frontend/src/App.tsx`, `frontend/src/components/`, `src/api/server.py` | 全屏双栏/单列响应式工作台、纪要面板多轮追问（单次/追问模式切换与多轮渲染）、「AI 快速回答」独立页签、桌面快捷浮窗视图与角色定位设置、自定义数据与模型存储位置及迁移设置、独显 GPU 安装向导与模型下载实时进度展示、生成完整纪要与历史批量删除二次确认弹窗、「关于」页签与版本更新/日志弹窗、日期分组与等高历史卡片布局、全选切换与批量删除、关键词搜索与含纪要筛选、增量生成开关与停止中反馈、历史批量导入、多选合并与 MCP 指南托管 |
+| 后端版本与系统接口 | `get_app_version`, `build_app_info`, `load_release_notes`, `AppUpdateChecker`, `GitHubReleaseSource`, `create_system_router` | `src/shared/version.py`, `src/core/app_update.py`, `src/adapters/github_release.py`, `src/api/routes_system.py` | 读取注入版本号与 `release-notes.md`、提供 `/api/system/{app-info,release-notes,update/check}` 供浏览器及调试模式查看版本与检查更新 |
+| 独显安装与模型管理 | `DownloadProgressTracker`, `ModelDownloadManager`, `probe_nvidia_hardware`, `inspect_gpu_models`, `build_gpu_install_script`, `GpuModelDownloadManager`, `download_gpu_install_script`, `download_models`, `download_gpu_models`, `_probe_capabilities (is_frozen)` | `src/shared/download_progress.py`, `src/shared/model_manager.py`, `src/shared/gpu_installer.py`, `src/api/routes_config.py`, `src/api/container.py`, `install_gpu.bat` | 线程安全模型下载进度追踪（字节/百分比/速率/ETA/解压阶段）、离线 ONNX 流式分块下载及镜像重试复位、ModelScope 缓存增量监控、NVIDIA 硬件显卡探测、一键批处理脚本（UTF-8 CRLF）生成与下载、打包态 (`is_frozen`) GPU 安装边界提示及网页端后台预下载模型权重 |
+| 语音提问采集 | `QaVoiceRecorder`, `create_qa_router`, `MeetingPipeline.add_chunk_tap` / `set_chunk_tap` | `src/core/qa_voice_recorder.py`, `src/api/routes_qa.py`, `src/core/meeting_pipeline.py` | 追问栏「听远程提问」按需录音（监听中走多订阅键只读分片 Tap、待机开独立 Loopback 流）及 ASR 自动识别发送 |
+| AI 快速回答监听 | `QuickAnswerListener`, `build_quick_answer_system_prompt`, `stream_quick_answer`, `create_quick_answer_router` | `src/core/quick_answer.py`, `src/api/routes_quick_answer.py`, `src/api/ws_stream.py` | 「AI 快速回答」独立远程扬声器连续监听（Tap/独立 Loopback 流）、VAD 自动断句、外语译文+话术流式回答、自定义角色定位持久化注入及可选会议上下文关联 |
 | 音频双通道控制 | `WindowsDualAudioSource.set_channel_enabled`, `DualChannelVadSegmenter.flush_channel`, `MeetingPipeline.set_audio_channels`, `update_audio_channels` | `src/core/audio_capture.py`, `src/core/vad_segmenter.py`, `src/core/meeting_pipeline.py`, `src/api/routes_config.py` | 本地麦克风与远端扬声器 Loopback 独立开关、会中流热启停、VAD 冲刷重置及 `PUT /api/config/audio` + `audio.channels` WS 同步 |
 <!-- SYMBOL_TABLE_END -->
 
@@ -137,6 +217,21 @@ sequenceDiagram
 ## 6. 模块变更历史 (Change History)
 
 <!-- MODULE_CHANGELOG_START -->
+- `2026-12-10`: 实现业务功能点【「关于」页签、更新日志与版本自动更新交互】。
+- `2026-12-10`: 实现业务功能点【问答区「单次提问 / 追问模式」多轮上下文对话】。
+- `2026-12-10`: 实现业务功能点【离线 ONNX 与独显大模型实时下载进度展示】。
+- `2026-12-10`: 实现业务功能点【快速回答快捷浮窗模式】。
+- `2026-12-10`: 实现业务功能点【「API & 声纹库」设置页排版优化】。
+- `2026-12-09`: 实现业务功能点【历史记录全选反选切换与批量删除二次确认弹窗】。
+- `2026-12-09`: 实现业务功能点【独显大模型 (GPU) 一键安装向导与独立界面模型下载】。
+- `2026-12-09`: 实现业务功能点【独立「AI 快速回答」Tab 与远程声音连续监听问答】。
+- `2026-12-09`: 实现业务功能点【生成完整会议纪要二次确认弹窗防误触】。
+- `2026-12-09`: 实现业务功能点【历史记录界面重构、时间默认命名与 AI 命名实时同步】。
+- `2026-12-09`: 实现业务功能点【增量生成会议纪要开关与停止监听加载反馈】。
+- `2026-12-09`: 实现业务功能点【通用会议纪要品牌与无平台化文案统一】。
+- `2026-12-09`: 实现业务功能点【独立 MCP 使用指南页签、AI 一键安装文案与复制成功反馈】。
+- `2026-12-09`: 实现业务功能点【MCP 接入状态与安装使用指南卡片】。
+- `2026-12-08`: 实现业务功能点【历史/已结束会议内容展示退出查看】。
 - `2026-12-08`: 实现业务功能点【联合问答与 AI 回答区整体收起与展开】。
 - `2026-12-08`: 实现业务功能点【历史记录批量导入会议入口】。
 - `2026-12-08`: 实现业务功能点【追问发送清空输入与问题置顶展示】。

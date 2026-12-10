@@ -1,6 +1,7 @@
 import {
   AudioMutedOutlined,
   AudioOutlined,
+  CloseOutlined,
   DownloadOutlined,
   EditOutlined,
   EyeOutlined,
@@ -11,15 +12,23 @@ import { Alert, Button, Input, Segmented, Select, Space, Switch, Tag, Tooltip } 
 import type { DefaultOptionType } from "antd/es/select";
 import { useMemo } from "react";
 import type { AudioMeterState } from "../../hooks/useMeetingWorkspace";
-import type { LanguagePreset, LocalModelsStatus, RuntimeMode } from "../../types/config";
+import type {
+  DownloadProgressInfo,
+  GpuModelsStatus,
+  LanguagePreset,
+  LocalModelsStatus,
+  RuntimeMode,
+} from "../../types/config";
 import type { AudioDevicesInfo, SaveBannerInfo } from "../../types/meeting";
 import { computeRmsPercent } from "../../utils/format";
+import { ModelDownloadProgress } from "../settings/ModelDownloadProgress";
 
 interface TopControlBarProps {
   meetingTitle: string;
   onMeetingTitleChange: (val: string) => void;
   onCommitTitle: (val: string) => void;
   isRunning: boolean;
+  isStopping?: boolean;
   hasMeeting: boolean;
   onToggleListen: () => void;
   runtimeMode: RuntimeMode;
@@ -30,7 +39,14 @@ interface TopControlBarProps {
   models: LocalModelsStatus | null;
   modelAlertOverride: string;
   modelDownloading: boolean;
+  modelProgress?: DownloadProgressInfo | null;
   onDownloadModels: () => void;
+  gpuModels?: GpuModelsStatus | null;
+  gpuModelAlertOverride?: string;
+  gpuModelDownloading?: boolean;
+  gpuModelProgress?: DownloadProgressInfo | null;
+  onDownloadGpuModels?: () => void;
+  onOpenGpuSetup?: () => void;
   audioDevices: AudioDevicesInfo;
   meters: AudioMeterState;
   enableMic: boolean;
@@ -48,6 +64,7 @@ interface TopControlBarProps {
   onGoHistory: () => void;
   onPreviewArchive: () => void;
   onExportArchive: () => void;
+  onCloseMeeting?: () => void;
   isCompact: boolean;
 }
 
@@ -57,6 +74,7 @@ export function TopControlBar(props: TopControlBarProps) {
     onMeetingTitleChange,
     onCommitTitle,
     isRunning,
+    isStopping = false,
     hasMeeting,
     onToggleListen,
     runtimeMode,
@@ -67,7 +85,14 @@ export function TopControlBar(props: TopControlBarProps) {
     models,
     modelAlertOverride,
     modelDownloading,
+    modelProgress = null,
     onDownloadModels,
+    gpuModels = null,
+    gpuModelAlertOverride = "",
+    gpuModelDownloading = false,
+    gpuModelProgress = null,
+    onDownloadGpuModels,
+    onOpenGpuSetup,
     audioDevices,
     meters,
     enableMic,
@@ -85,6 +110,7 @@ export function TopControlBar(props: TopControlBarProps) {
     onGoHistory,
     onPreviewArchive,
     onExportArchive,
+    onCloseMeeting,
     isCompact,
   } = props;
 
@@ -105,6 +131,11 @@ export function TopControlBar(props: TopControlBarProps) {
     runtimeMode === "light_cpu" &&
     models !== null &&
     (!models.asr_ready || !models.speaker_ready || !models.vad_ready);
+
+  const missingGpuModels =
+    runtimeMode === "gpu_large" &&
+    gpuModels !== null &&
+    !gpuModels.all_ready;
 
   const micPct = enableMic && isRunning ? computeRmsPercent(meters.localRms) : 0;
   const remPct = enableLoopback && isRunning ? computeRmsPercent(meters.remoteRms) : 0;
@@ -138,10 +169,11 @@ export function TopControlBar(props: TopControlBarProps) {
           <Button
             type="primary"
             danger={isRunning}
+            loading={isStopping}
             icon={isRunning ? <PoweroffOutlined /> : <AudioOutlined />}
             onClick={onToggleListen}
           >
-            {isRunning ? "停止监听" : "开始监听"}
+            {isStopping ? "停止中..." : isRunning ? "停止监听" : "开始监听"}
           </Button>
         </div>
 
@@ -187,6 +219,13 @@ export function TopControlBar(props: TopControlBarProps) {
                 {isCompact ? "导出" : "导出 MD"}
               </Button>
             </Tooltip>
+            {hasMeeting && !isRunning && onCloseMeeting && (
+              <Tooltip title="退出当前会议内容展示，返回空白工作台">
+                <Button icon={<CloseOutlined />} onClick={onCloseMeeting}>
+                  退出查看
+                </Button>
+              </Tooltip>
+            )}
           </Space>
         </div>
       </div>
@@ -271,17 +310,64 @@ export function TopControlBar(props: TopControlBarProps) {
 
       {missingModels && (
         <Alert
-          type="warning"
+          type={modelDownloading ? "info" : "warning"}
           showIcon
           title={modelAlertOverride || "检测到本地离线语音模型尚未下载"}
+          description={
+            modelDownloading || modelProgress?.active ? (
+              <ModelDownloadProgress
+                downloading={modelDownloading}
+                progress={modelProgress}
+                fallbackText={modelAlertOverride}
+                compact
+              />
+            ) : undefined
+          }
           action={
             <Button
               size="small"
               loading={modelDownloading}
               onClick={onDownloadModels}
             >
-              一键下载模型
+              {modelDownloading ? "下载中..." : "一键下载模型"}
             </Button>
+          }
+        />
+      )}
+
+      {missingGpuModels && (
+        <Alert
+          type={gpuModelDownloading ? "info" : "warning"}
+          showIcon
+          title={gpuModelAlertOverride || "检测到独显大模型权重（Paraformer-zh / CAM++）尚未缓存"}
+          description={
+            gpuModelDownloading || gpuModelProgress?.active ? (
+              <ModelDownloadProgress
+                downloading={gpuModelDownloading}
+                progress={gpuModelProgress}
+                fallbackText={gpuModelAlertOverride}
+                compact
+              />
+            ) : undefined
+          }
+          action={
+            <Space size={6}>
+              {onDownloadGpuModels && (
+                <Button
+                  size="small"
+                  type="primary"
+                  loading={gpuModelDownloading}
+                  onClick={onDownloadGpuModels}
+                >
+                  一键下载独显模型
+                </Button>
+              )}
+              {onOpenGpuSetup && (
+                <Button size="small" onClick={onOpenGpuSetup}>
+                  查看详情
+                </Button>
+              )}
+            </Space>
           }
         />
       )}
@@ -301,7 +387,11 @@ export function TopControlBar(props: TopControlBarProps) {
           type="success"
           showIcon
           closable
-          title={`已保存「${saveBanner.title}」（${saveBanner.turnCount} 条发言 · 增量纪要 ${saveBanner.incCount} 次 · 完整纪要 ${saveBanner.finCount} 次）`}
+          title={
+            saveBanner.autoNaming
+              ? `已保存「${saveBanner.title}」（${saveBanner.turnCount} 条发言 · 增量纪要 ${saveBanner.incCount} 次 · 完整纪要 ${saveBanner.finCount} 次）· 正在由 AI 总结生成会议名称...`
+              : `已保存「${saveBanner.title}」（${saveBanner.turnCount} 条发言 · 增量纪要 ${saveBanner.incCount} 次 · 完整纪要 ${saveBanner.finCount} 次）`
+          }
           onClose={onDismissSaveBanner}
           action={
             <Space wrap size={6}>

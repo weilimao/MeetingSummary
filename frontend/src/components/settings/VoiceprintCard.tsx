@@ -1,5 +1,5 @@
 import { AudioOutlined, DeleteOutlined } from "@ant-design/icons";
-import { Button, Card, Checkbox, Empty, Input, Select, Space, Tag, Typography } from "antd";
+import { Button, Card, Checkbox, Input, Select, Space, Tag } from "antd";
 import { useEffect, useState } from "react";
 import type { AppConfigPayload, RegisteredVoiceprint } from "../../types/config";
 
@@ -82,8 +82,9 @@ export function VoiceprintCard(props: VoiceprintCardProps) {
   };
 
   return (
-    <Card title="已注册团队声纹库与多人分离" style={{ gridColumn: "1 / -1" }}>
-      <div className="settings-form-grid">
+    <Card title="已注册团队声纹库与多人分离">
+      <div className="settings-section">
+        <div className="settings-section-title">多人分离设置</div>
         <Space orientation="vertical" size={8}>
           <Checkbox
             checked={localMultiSpeaker}
@@ -110,15 +111,9 @@ export function VoiceprintCard(props: VoiceprintCardProps) {
           >
             快衔接/抢话自动切分（防多人连续对话合并为一条）
           </Checkbox>
-
-          {speakerFeedback && (
-            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-              {speakerFeedback}
-            </Typography.Text>
-          )}
         </Space>
 
-        <div className="field-block">
+        <div className="field-block" style={{ marginTop: 12 }}>
           <span className="field-label">多人区分灵敏度</span>
           <Select
             value={threshold}
@@ -137,47 +132,56 @@ export function VoiceprintCard(props: VoiceprintCardProps) {
           <span className="field-hint">遇到多人被识别成同一人时可调至「严格」</span>
         </div>
 
-        <div className="field-block">
-          <span className="field-label">声纹录入 · 姓名</span>
-          <Input
-            value={enrollName}
-            onChange={(e) => setEnrollName(e.target.value)}
-            placeholder="姓名（如：张三）"
-          />
-          <span className="field-hint">开会前录一段 3 秒本人纯净声音，识别更稳</span>
-        </div>
+        {speakerFeedback && <div className="settings-feedback">{speakerFeedback}</div>}
+      </div>
 
-        <div className="field-block">
-          <span className="field-label">角色 / 职位</span>
-          <Space.Compact style={{ width: "100%" }}>
+      <div className="settings-section">
+        <div className="settings-section-title">录入新声纹</div>
+        <div className="settings-form-grid">
+          <div className="field-block">
+            <span className="field-label">姓名</span>
+            <Input
+              value={enrollName}
+              onChange={(e) => setEnrollName(e.target.value)}
+              placeholder="姓名（如：张三）"
+            />
+          </div>
+
+          <div className="field-block">
+            <span className="field-label">角色 / 职位</span>
             <Input
               value={enrollRole}
               onChange={(e) => setEnrollRole(e.target.value)}
               placeholder="角色（如：技术负责人）"
             />
-            <Button
-              type="primary"
-              ghost
-              icon={<AudioOutlined />}
-              loading={enrolling}
-              onClick={handleEnroll}
-            >
-              录制 3 秒声纹入库
-            </Button>
-          </Space.Compact>
-          {enrollFeedback && (
-            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
-              {enrollFeedback}
-            </Typography.Text>
-          )}
+          </div>
         </div>
+        <div className="field-hint" style={{ marginTop: 6 }}>
+          开会前录一段 3 秒本人纯净声音，识别更稳
+        </div>
+        <Button
+          type="primary"
+          ghost
+          block
+          icon={<AudioOutlined />}
+          loading={enrolling}
+          onClick={handleEnroll}
+          style={{ marginTop: 10 }}
+        >
+          录制 3 秒声纹入库
+        </Button>
+        {enrollFeedback && <div className="settings-feedback">{enrollFeedback}</div>}
       </div>
 
-      <div style={{ marginTop: 16 }}>
+      <div className="settings-section">
+        <div className="settings-section-title">
+          已注册声纹
+          <span className="settings-section-count">（{voiceprints.length}）</span>
+        </div>
         {voiceprints.length === 0 ? (
-          <Empty image={Empty.PRESENTED_IMAGE_SIMPLE} description="暂无已注册声纹" />
+          <div className="voiceprint-empty">暂无已注册声纹</div>
         ) : (
-          <Space wrap size={8}>
+          <div className="voiceprint-tag-list">
             {voiceprints.map((vp) => (
               <Tag
                 key={vp.speaker_id}
@@ -192,7 +196,7 @@ export function VoiceprintCard(props: VoiceprintCardProps) {
                 {vp.role ? ` (${vp.role})` : ""}
               </Tag>
             ))}
-          </Space>
+          </div>
         )}
       </div>
     </Card>
