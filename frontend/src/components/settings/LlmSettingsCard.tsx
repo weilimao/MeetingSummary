@@ -1,8 +1,14 @@
+import { ClockCircleOutlined } from "@ant-design/icons";
 import { ApiOutlined, SaveOutlined } from "@ant-design/icons";
 import { Button, Card, Input, InputNumber, Select } from "antd";
 import { useEffect, useRef, useState } from "react";
 import type { AppConfigPayload, LLMProviderName } from "../../types/config";
 import type { DetailLevel } from "../../types/meeting";
+import {
+  DEFAULT_INCREMENTAL_INTERVAL_SECONDS,
+  DEFAULT_INCREMENTAL_MIN_NEW_TURNS,
+  IncrementalTriggerFields,
+} from "./IncrementalTriggerFields";
 
 interface LlmSettingsCardProps {
   config: AppConfigPayload | null;
@@ -16,6 +22,10 @@ interface LlmSettingsCardProps {
     max_tokens: number;
     summary_detail_level: DetailLevel;
   }) => Promise<void>;
+  onSaveIncrementalSettings?: (payload: {
+    summary_interval_seconds: number;
+    summary_min_new_turns: number;
+  }) => Promise<unknown>;
   onTestLlm: () => Promise<{ ok: boolean; provider: string; model: string; reply: string }>;
   onRevealLlmKey: (profileName: string) => Promise<{ profile_name: string; api_key: string }>;
 }
@@ -24,6 +34,7 @@ export function LlmSettingsCard({
   config,
   summaryDetailLevel,
   onSaveLlm,
+  onSaveIncrementalSettings,
   onTestLlm,
   onRevealLlmKey,
 }: LlmSettingsCardProps) {
@@ -215,6 +226,26 @@ export function LlmSettingsCard({
       </div>
 
       {feedback && <div className="settings-feedback">{feedback}</div>}
+
+      {onSaveIncrementalSettings && (
+        <div className="settings-section">
+          <div className="settings-section-title">
+            <ClockCircleOutlined />
+            <span>实时增量纪要触发策略</span>
+          </div>
+          <IncrementalTriggerFields
+            intervalSeconds={
+              config?.llm?.summary_interval_seconds ?? DEFAULT_INCREMENTAL_INTERVAL_SECONDS
+            }
+            minNewTurns={
+              config?.llm?.summary_min_new_turns ?? DEFAULT_INCREMENTAL_MIN_NEW_TURNS
+            }
+            onSave={async (payload) => {
+              await onSaveIncrementalSettings(payload);
+            }}
+          />
+        </div>
+      )}
     </Card>
   );
 }

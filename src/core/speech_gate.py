@@ -139,14 +139,27 @@ class SileroSpeechGate:
         sample_rate: int,
     ) -> list[tuple[int, int]]:
         """Return non-overlapping (start_sample, end_sample) speech intervals separated by micro-pauses."""
+        return [
+            padded
+            for padded, _core in self.split_speech_regions_with_bounds(samples, sample_rate)
+        ]
+
+    def split_speech_regions_with_bounds(
+        self,
+        samples: np.ndarray,
+        sample_rate: int,
+    ) -> list[tuple[tuple[int, int], tuple[int, int]]]:
+        """Return pairs of (padded_interval, unpadded_core_interval) for ASR and pure-speech voiceprints."""
         if samples.size == 0:
             return []
         if not self._enabled or sample_rate != 16000:
-            return [(0, int(samples.size))]
+            full = (0, int(samples.size))
+            return [(full, full)]
 
         vad = self._ensure_split_loaded()
         if vad is None:
-            return [(0, int(samples.size))]
+            full = (0, int(samples.size))
+            return [(full, full)]
 
         audio = np.asarray(samples, dtype=np.float32).reshape(-1)
         win = 512
@@ -182,12 +195,14 @@ class SileroSpeechGate:
                 merged.append([st, ed])
 
         pad = int(0.16 * sample_rate)
-        padded: list[tuple[int, int]] = []
+        result: list[tuple[tuple[int, int], tuple[int, int]]] = []
         for idx, (st, ed) in enumerate(merged):
             left_bound = 0 if idx == 0 else (merged[idx - 1][1] + st) // 2
             right_bound = audio.size if idx == len(merged) - 1 else (ed + merged[idx + 1][0]) // 2
-            padded.append((max(left_bound, st - pad), min(right_bound, ed + pad)))
-        return padded
+            padded_interval = (max(left_bound, st - pad), min(right_bound, ed + pad))
+            core_interval = (st, ed)
+            result.append((padded_interval, core_interval))
+        return result
 
     def filter_speech(self, samples: np.ndarray, sample_rate: int) -> Optional[np.ndarray]:
         """Confirm human speech via Silero VAD and keep a 350ms onset/tail safety margin."""

@@ -246,3 +246,151 @@ def test_stop_final_incremental_failure_does_not_block_session_end(tmp_path: Pat
         assert stop_resp.json()["meeting"]["status"] == "ended"
         assert stop_resp.json()["incremental_summary_count"] == 0
         assert fake_audio.started is False
+
+
+def test_incremental_trigger_defaults_and_config_api(tmp_path: Path) -> None:
+    """Default min turns is 12 and interval is 90s; GET/PUT /api/config/summary validates and persists."""
+    default_llm = LLMConfig()
+    assert default_llm.summary_min_new_turns == 12
+    assert default_llm.summary_interval_seconds == 90
+
+    llm = _CountingLLMProvider()
+    cfg = AppConfig(
+        storage=StorageConfig(
+            db_path=str(tmp_path / "cfg_api.db"),
+            export_dir=str(tmp_path / "exports"),
+        ),
+        asr=ASRConfig(enable_speech_gate=False),
+        speaker=SpeakerConfig(enabled=True, min_embedding_duration_ms=200),
+        llm=LLMConfig(profiles={"openai_default": LLMProfileConfig(api_key="sk-mock")}),
+    )
+    cfg_path = tmp_path / "config.yaml"
+    container = AppContainer.create(
+        config=cfg,
+        config_path=cfg_path,
+        audio_source=_FakeAudioSource(),
+        asr_engine=_FakeASREngine(),
+        embedding_engine=_FakeEmbeddingEngine(),
+        llm_provider=llm,
+        speech_gate=SileroSpeechGate("unused.onnx", enabled=False),
+    )
+    app = create_app(container=container)
+
+    with TestClient(app) as client:
+        init_cfg = client.get("/api/config").json()
+        assert init_cfg["llm"]["summary_min_new_turns"] == 12
+        assert init_cfg["llm"]["summary_interval_seconds"] == 90
+
+        empty_resp = client.put("/api/config/summary", json={})
+        assert empty_resp.status_code == 400
+
+        bad_turns = client.put("/api/config/summary", json={"summary_min_new_turns": 0})
+        assert bad_turns.status_code == 422
+
+        bad_interval = client.put("/api/config/summary", json={"summary_interval_seconds": 10})
+        assert bad_interval.status_code == 422
+
+        update_resp = client.put(
+            "/api/config/summary",
+            json={"summary_min_new_turns": 15, "summary_interval_seconds": 120},
+        )
+        assert update_resp.status_code == 200
+        body = update_resp.json()
+        assert body["summary_min_new_turns"] == 15
+        assert body["summary_interval_seconds"] == 120
+
+        refreshed = client.get("/api/config").json()
+        assert refreshed["llm"]["summary_min_new_turns"] == 15
+        assert refreshed["llm"]["summary_interval_seconds"] == 120
+
+        saved_yaml = cfg_path.read_text(encoding="utf-8")
+        assert "summary_min_new_turns: 15" in saved_yaml
+        assert "summary_interval_seconds: 120" in saved_yaml
+
+
+def test_auto_summary_loop_respects_min_turns_and_hot_reloads(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """_auto_summary_loop checks both interval & min_turns dynamically per tick."""
+    import asyncio
+    from src.core import meeting_pipeline as mp_mod
+    from src.shared.models import MeetingSession, MeetingStatus, TranscriptTurn
+
+    llm = _CountingLLMProvider()
+    cfg = AppConfig(
+        storage=StorageConfig(
+            db_path=str(tmp_path / "loop_test.db"),
+            export_dir=str(tmp_path / "exports"),
+        ),
+        asr=ASRConfig(enable_speech_gate=False),
+        speaker=SpeakerConfig(enabled=True, min_embedding_duration_ms=200),
+        llm=LLMConfig(
+            enable_incremental_summary=True,
+            summary_interval_seconds=90,
+            summary_min_new_turns=12,
+            profiles={"openai_default": LLMProfileConfig(api_key="sk-mock")},
+        ),
+    )
+    container = AppContainer.create(
+        config=cfg,
+        config_path=tmp_path / "config.yaml",
+        audio_source=_FakeAudioSource(),
+        asr_engine=_FakeASREngine(),
+        embedding_engine=_FakeEmbeddingEngine(),
+        llm_provider=llm,
+        speech_gate=SileroSpeechGate("unused.onnx", enabled=False),
+    )
+    pipeline = container.pipeline
+    session = MeetingSession(
+        meeting_id="mtg_loop_1",
+        title="定时增量门槛测试",
+        status=MeetingStatus.RUNNING,
+        started_at="2026-12-11T15:00:00Z",
+    )
+    container.repo.create_meeting(session)
+    for idx in range(11):
+        container.repo.save_turn(
+            TranscriptTurn(
+                turn_id=f"turn_{idx}",
+                meeting_id=session.meeting_id,
+                channel=AudioChannel.REMOTE_LOOPBACK,
+                speaker_id="spk_1",
+                speaker_name="参会人",
+                speaker_role="团队成员",
+                text=f"第 {idx + 1} 条测试发言，讨论增量触发阈值。",
+                start_ms=idx * 1000,
+                end_ms=idx * 1000 + 500,
+            )
+        )
+
+    pipeline._active_session = session
+    pipeline._last_summary_time = 0.0
+    pipeline._turns_since_last_summary = 11
+
+    fake_now = {"t": 100.0}
+    tick = {"n": 0}
+    monkeypatch.setattr(mp_mod.time, "monotonic", lambda: fake_now["t"])
+
+    async def _fake_sleep(_seconds: float) -> None:
+        tick["n"] += 1
+        if tick["n"] == 1:
+            # Tick 1: elapsed=100 >= 90, turns=11 < 12 -> should NOT trigger.
+            return
+        if tick["n"] == 2:
+            assert len(llm.complete_calls) == 0
+            # Tick 2: hot-update min_new_turns down to 10 -> should trigger immediately.
+            cfg.llm.summary_min_new_turns = 10
+            return
+        if tick["n"] == 3:
+            assert len(llm.complete_calls) == 1
+            assert pipeline._turns_since_last_summary == 0
+            # Stop loop cleanly.
+            pipeline._active_session = None
+            return
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(mp_mod.asyncio, "sleep", _fake_sleep)
+    asyncio.run(pipeline._auto_summary_loop(session.meeting_id))
+    assert len(llm.complete_calls) == 1
+    container.repo.close()

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from dataclasses import asdict
 from datetime import datetime, timezone
 import json
@@ -25,6 +26,7 @@ from src.core.meeting_naming import is_default_meeting_title
 from src.shared.models import MeetingSession, MeetingStatus
 
 logger = logging.getLogger(__name__)
+AUTO_NAMING_TIMEOUT_SECONDS = 45.0
 
 
 class StartMeetingRequest(BaseModel):
@@ -101,21 +103,35 @@ async def _auto_name_meeting_after_stop(
     original_title: str,
 ) -> None:
     """Summarize ended meeting content to generate a descriptive title without blocking /stop."""
+    status = "failed"
+    reason = ""
     try:
-        generated = await c.summarizer.generate_meeting_title(meeting_id)
+        generated = await asyncio.wait_for(
+            c.summarizer.generate_meeting_title(meeting_id),
+            timeout=AUTO_NAMING_TIMEOUT_SECONDS,
+        )
         if not generated:
+            status = "skipped"
+            reason = "empty_title"
             return
         current = c.repo.get_meeting(meeting_id)
         if current is None:
+            status = "skipped"
+            reason = "meeting_not_found"
             return
         # Guard against overwriting a user-customized rename submitted while AI naming was running.
         if current.title != original_title and not is_default_meeting_title(current.title):
+            status = "skipped"
+            reason = "custom_title_preserved"
             return
         if not c.repo.update_meeting_title(meeting_id, generated):
+            status = "skipped"
+            reason = "update_rejected"
             return
         updated = c.repo.get_meeting(meeting_id)
         if updated is not None and updated.status == MeetingStatus.ENDED:
             _sync_archive_if_needed(c, updated)
+        status = "updated"
         await c.event_bus.publish(
             "meeting.title_updated",
             {
@@ -124,8 +140,31 @@ async def _auto_name_meeting_after_stop(
                 "source": "ai_auto",
             },
         )
+    except asyncio.TimeoutError:
+        status = "failed"
+        reason = "timeout"
+        logger.warning("Auto-naming timed out for meeting=%s", meeting_id)
     except Exception:
+        status = "failed"
+        reason = "error"
         logger.warning("Auto-naming failed for meeting=%s", meeting_id, exc_info=True)
+    finally:
+        if status != "updated":
+            try:
+                await c.event_bus.publish(
+                    "meeting.auto_naming_finished",
+                    {
+                        "meeting_id": meeting_id,
+                        "status": status,
+                        "reason": reason,
+                    },
+                )
+            except Exception:
+                logger.warning(
+                    "Failed to publish auto-naming completion for meeting=%s",
+                    meeting_id,
+                    exc_info=True,
+                )
 
 
 def _should_schedule_auto_naming(
@@ -273,6 +312,14 @@ def create_meeting_router() -> APIRouter:
         meeting = c.repo.get_meeting(meeting_id)
         if meeting is not None and meeting.status == MeetingStatus.ENDED:
             _sync_archive_if_needed(c, meeting)
+        await c.event_bus.publish(
+            "meeting.title_updated",
+            {
+                "meeting_id": meeting_id,
+                "title": cleaned,
+                "source": "manual",
+            },
+        )
         return {"meeting": asdict(meeting)}
 
     @router.delete("/{meeting_id}")

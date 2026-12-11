@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { configApi } from "../api/configApi";
 import { quickAnswerApi } from "../api/quickAnswerApi";
+import { prepareVoiceprintAudioPayload } from "../utils/audioFile";
 import type {
   AppConfigPayload,
   ASRProviderName,
@@ -261,6 +262,35 @@ export function useAppSettings() {
     return res;
   }, []);
 
+  const updateIncrementalSettings = useCallback(
+    async (payload: {
+      summary_interval_seconds?: number;
+      summary_min_new_turns?: number;
+    }) => {
+      const res = await configApi.updateSummaryConfig(payload);
+      setConfig((prev) =>
+        prev
+          ? {
+              ...prev,
+              llm: {
+                ...prev.llm,
+                summary_interval_seconds:
+                  res.summary_interval_seconds ??
+                  payload.summary_interval_seconds ??
+                  prev.llm.summary_interval_seconds,
+                summary_min_new_turns:
+                  res.summary_min_new_turns ??
+                  payload.summary_min_new_turns ??
+                  prev.llm.summary_min_new_turns,
+              },
+            }
+          : prev,
+      );
+      return res;
+    },
+    [],
+  );
+
   const updateLanguage = useCallback(
     async (language: string) => {
       await configApi.updateAsr({ language });
@@ -332,6 +362,7 @@ export function useAppSettings() {
       local_multi_speaker: boolean;
       enable_speaker_split: boolean;
       cluster_match_threshold: number;
+      registry_match_threshold?: number;
     }) => {
       await configApi.updateSpeaker(payload);
       setConfig((prev) =>
@@ -359,11 +390,26 @@ export function useAppSettings() {
   }, []);
 
   const enrollVoiceprint = useCallback(
-    async (displayName: string, role: string) => {
+    async (displayName: string, role: string, durationSeconds = 4.0) => {
       const res = await configApi.enrollVoiceprint({
         display_name: displayName,
         role: role || "团队成员",
-        duration_seconds: 3.0,
+        duration_seconds: durationSeconds,
+      });
+      await refreshConfigAndLists();
+      return res;
+    },
+    [refreshConfigAndLists],
+  );
+
+  const importVoiceprint = useCallback(
+    async (displayName: string, role: string, file: File) => {
+      const prepared = await prepareVoiceprintAudioPayload(file);
+      const res = await configApi.importVoiceprint({
+        display_name: displayName,
+        role: role || "团队成员",
+        filename: prepared.filename,
+        audio_base64: prepared.audioBase64,
       });
       await refreshConfigAndLists();
       return res;
@@ -414,6 +460,7 @@ export function useAppSettings() {
     revealLlmKey: configApi.revealLlmKey,
     updateSummaryDetail,
     updateIncrementalEnabled,
+    updateIncrementalSettings,
     updateLanguage,
     saveAsrConfig,
     updatePowerThreads,
@@ -422,6 +469,7 @@ export function useAppSettings() {
     updateSpeakerSettings,
     updateQuickAnswerRole,
     enrollVoiceprint,
+    importVoiceprint,
     deleteVoiceprint,
     updateStorageLocation,
   };

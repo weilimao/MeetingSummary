@@ -94,6 +94,8 @@ function WorkbenchContent({
 
   const detailLevel: DetailLevel = settings.config?.llm?.summary_detail_level || "detailed";
   const enableIncrementalSummary = settings.config?.llm?.enable_incremental_summary ?? true;
+  const summaryIntervalSeconds = settings.config?.llm?.summary_interval_seconds ?? 90;
+  const summaryMinNewTurns = settings.config?.llm?.summary_min_new_turns ?? 12;
   const enableMic = settings.config?.audio?.enable_mic ?? true;
   const enableLoopback = settings.config?.audio?.enable_loopback ?? true;
 
@@ -180,6 +182,17 @@ function WorkbenchContent({
     } finally {
       setIncrementalSwitching(false);
     }
+  };
+
+  const handleSaveIncrementalSettings = async (payload: {
+    summary_interval_seconds: number;
+    summary_min_new_turns: number;
+  }) => {
+    const res = await settings.updateIncrementalSettings(payload);
+    message.success(
+      `已更新增量触发条件：每满 ${res.summary_interval_seconds ?? payload.summary_interval_seconds} 秒且新增 ${res.summary_min_new_turns ?? payload.summary_min_new_turns} 条`,
+    );
+    return res;
   };
 
   const handleDetailLevelChange = async (level: DetailLevel) => {
@@ -302,7 +315,10 @@ function WorkbenchContent({
       isSummarizing={ws.isSummarizing}
       enableIncrementalSummary={enableIncrementalSummary}
       incrementalSwitching={incrementalSwitching}
+      summaryIntervalSeconds={summaryIntervalSeconds}
+      summaryMinNewTurns={summaryMinNewTurns}
       onToggleIncrementalSummary={handleToggleIncrementalSummary}
+      onSaveIncrementalSettings={handleSaveIncrementalSettings}
       summaries={ws.summaries}
       activeSummaryTab={ws.activeSummaryTab}
       onChangeSummaryTab={ws.setActiveSummaryTab}
@@ -628,6 +644,7 @@ function WorkbenchContent({
             gpuModelDownloading={settings.gpuModelDownloading}
             gpuModelProgress={settings.gpuModelProgress}
             onSaveLlm={settings.saveLlmProfile}
+            onSaveIncrementalSettings={handleSaveIncrementalSettings}
             onTestLlm={settings.testLlm}
             onRevealLlmKey={settings.revealLlmKey}
             onSwitchRuntimeMode={handleSwitchMode}
@@ -638,6 +655,7 @@ function WorkbenchContent({
             onSaveAsr={settings.saveAsrConfig}
             onUpdateSpeakerSettings={settings.updateSpeakerSettings}
             onEnrollVoiceprint={settings.enrollVoiceprint}
+            onImportVoiceprint={settings.importVoiceprint}
             onDeleteVoiceprint={settings.deleteVoiceprint}
             onUpdateStorageLocation={settings.updateStorageLocation}
             onStorageChanged={async (res) => {

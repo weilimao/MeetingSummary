@@ -6,6 +6,7 @@ import type {
   RegisteredVoiceprint,
   RuntimeMode,
   StorageLocationUpdateResult,
+  VoiceprintEnrollResult,
 } from "../../types/config";
 import type { DetailLevel } from "../../types/meeting";
 import { HardwareAsrCard } from "./HardwareAsrCard";
@@ -32,6 +33,10 @@ interface SettingsPanelProps {
     max_tokens: number;
     summary_detail_level: DetailLevel;
   }) => Promise<void>;
+  onSaveIncrementalSettings?: (payload: {
+    summary_interval_seconds: number;
+    summary_min_new_turns: number;
+  }) => Promise<unknown>;
   onTestLlm: () => Promise<{ ok: boolean; provider: string; model: string; reply: string }>;
   onRevealLlmKey: (profileName: string) => Promise<{ profile_name: string; api_key: string }>;
   onSwitchRuntimeMode: (mode: RuntimeMode) => Promise<void>;
@@ -50,10 +55,18 @@ interface SettingsPanelProps {
     local_multi_speaker: boolean;
     enable_speaker_split: boolean;
     cluster_match_threshold: number;
+    registry_match_threshold?: number;
   }) => Promise<void>;
-  onEnrollVoiceprint: (name: string, role: string) => Promise<{
-    voiceprint: RegisteredVoiceprint;
-  }>;
+  onEnrollVoiceprint: (
+    name: string,
+    role: string,
+    durationSeconds?: number,
+  ) => Promise<VoiceprintEnrollResult>;
+  onImportVoiceprint?: (
+    name: string,
+    role: string,
+    file: File,
+  ) => Promise<VoiceprintEnrollResult>;
   onDeleteVoiceprint: (speakerId: string) => Promise<void>;
   onUpdateStorageLocation?: (payload: {
     data_dir: string;
@@ -73,6 +86,7 @@ export function SettingsPanel(props: SettingsPanelProps) {
               config={props.config}
               summaryDetailLevel={props.summaryDetailLevel}
               onSaveLlm={props.onSaveLlm}
+              onSaveIncrementalSettings={props.onSaveIncrementalSettings}
               onTestLlm={props.onTestLlm}
               onRevealLlmKey={props.onRevealLlmKey}
             />
@@ -82,6 +96,7 @@ export function SettingsPanel(props: SettingsPanelProps) {
               voiceprints={props.voiceprints}
               onUpdateSpeakerSettings={props.onUpdateSpeakerSettings}
               onEnrollVoiceprint={props.onEnrollVoiceprint}
+              onImportVoiceprint={props.onImportVoiceprint}
               onDeleteVoiceprint={props.onDeleteVoiceprint}
             />
           </div>

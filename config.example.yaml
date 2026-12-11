@@ -45,10 +45,10 @@ speaker:
   sherpa_speaker_model: "models/3dspeaker_speech_eres2netv2_sv_zh-cn_16k-common.onnx"
   sherpa_num_threads: 1
   campp_model: "iic/speech_campplus_sv_zh-cn_16k-common"
-  registry_match_threshold: 0.72
-  cluster_match_threshold: 0.52
+  registry_match_threshold: 0.55
+  cluster_match_threshold: 0.54
   speaker_change_threshold: 0.45
-  enable_speaker_split: false
+  enable_speaker_split: true
   min_embedding_duration_ms: 350
   max_embedding_duration_ms: 3500
   new_speaker_min_duration_ms: 1200
@@ -59,7 +59,7 @@ speaker:
 llm:
   active_profile: "openai_default"
   summary_interval_seconds: 90
-  summary_min_new_turns: 4
+  summary_min_new_turns: 12
   profiles:
     openai_default:
       provider: "openai"

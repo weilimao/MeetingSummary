@@ -2,7 +2,7 @@
 
 > **所属业务域**: Web Presentation  
 > **维护状态**: 活跃维护 (Active)  
-> **最后更新日期**: 2026-12-10
+> **最后更新日期**: 2026-12-11
 
 ---
 
@@ -131,8 +131,8 @@ sequenceDiagram
 
 ### 历史记录界面重构、时间默认命名与 AI 命名实时同步
 - **实现时间**: 2026-12-09
-- **业务功能概述**: 重构 HistoryPanel 并拆分 HistoryCard：新增关键词搜索、全部/含纪要筛选、选中高亮批量工具栏、按日期分组时间轴（今天/昨天/具体日期）及四段式等高对齐卡片（时长徽章、柔和状态胶囊与单行对齐底栏）；前端默认标题改为 会议 YYYY-MM-DD HH:mm 并监听 meeting.title_updated 实时刷新顶栏、保存横幅与历史卡片，同步重建 frontend/dist。
-- **核心入口/代码关联**: `frontend/src/components/history/HistoryPanel.tsx, frontend/src/components/history/HistoryCard.tsx, frontend/src/styles/panels.css, frontend/src/utils/format.ts, frontend/src/hooks/useMeetingWorkspace.ts, frontend/src/components/layout/TopControlBar.tsx`
+- **业务功能概述**: 重构 HistoryPanel 并拆分 HistoryCard：新增关键词搜索、全部/含纪要筛选、选中高亮批量工具栏、按日期分组时间轴（今天/昨天/具体日期）及四段式等高对齐卡片（时长徽章、柔和状态胶囊与单行对齐底栏）；前端默认标题改为 会议 YYYY-MM-DD HH:mm 并监听 `meeting.title_updated` 与 `meeting.auto_naming_finished` 实时刷新顶栏、保存横幅与历史卡片，新增 `autoNamingResolvedRef` 防止停麦后置加载期间的事件竞态覆盖及 5s×10 次详情轮询兜底，同步重建 frontend/dist。
+- **核心入口/代码关联**: `frontend/src/components/history/HistoryPanel.tsx, frontend/src/components/history/HistoryCard.tsx, frontend/src/styles/panels.css, frontend/src/utils/format.ts, frontend/src/types/events.ts, frontend/src/hooks/useMeetingWorkspace.ts, frontend/src/components/layout/TopControlBar.tsx`
 
 ### 生成完整会议纪要二次确认弹窗防误触
 - **实现时间**: 2026-12-09
@@ -179,6 +179,21 @@ sequenceDiagram
 - **业务功能概述**: 新增 src/shared/version.py、src/core/app_update.py、src/adapters/github_release.py 与 src/api/routes_system.py 提供 /api/system/{app-info,release-notes,update/check} 兜底接口；前端抽出 desktopHttp.ts 并新增 desktopUpdateBridge.ts 与 useAppUpdater Hook（启动静默检查、500ms 进度轮询、后台下载、桌面/浏览器双模式兼容）；在 workbenchNav 末位新增「关于」Tab（有新版本显示红点徽标）并新增 AboutPanel、UpdateModal、ReleaseNotesModal 与 about.css，同步构建 frontend/dist。
 - **核心入口/代码关联**: `src/shared/version.py, src/core/app_update.py, src/adapters/github_release.py, src/api/routes_system.py, src/api/server.py, frontend/src/desktop/desktopHttp.ts, frontend/src/desktop/desktopUpdateBridge.ts, frontend/src/hooks/useAppUpdater.ts, frontend/src/components/about/, frontend/src/components/layout/workbenchNav.tsx, frontend/src/App.tsx, frontend/src/styles/about.css`
 
+### 声纹库匹配修复、朗读参考文本与音频文件导入声纹
+- **实现时间**: 2026-12-11
+- **业务功能概述**: 将 SpeakerConfig 与 config.example.yaml 默认 registry_match_threshold 对齐为 0.55 并在 PUT /api/config/speaker 与 VoiceprintCard 开放「声纹库匹配灵敏度」及旧版 0.72 偏高阈值一键修正提醒；新增 SpeechSegment.voiced_samples 携带 Silero 去边缘静音纯人声供 SpeakerManager 提取特征（零额外 VAD 开销）；新增 src/core/audio_loader.py 与 POST /api/config/voiceprints/import（JSON+Base64，soundfile/wave 解码并支持长录音多段均值融合）；VoiceprintCard 新增可切换的 4 组朗读参考文本、4 秒倒计时录制与音频文件导入入口（audioFile.ts 兼容浏览器端 m4a/aac/webm 转 16kHz WAV），同步重建 frontend/dist。
+- **核心入口/代码关联**: `config.example.yaml, src/shared/config.py, src/shared/models.py, src/core/audio_loader.py, src/core/speech_gate.py, src/core/speaker_splitter.py, src/core/speaker_manager.py, src/api/routes_config.py, frontend/src/utils/audioFile.ts, frontend/src/api/configApi.ts, frontend/src/hooks/useAppSettings.ts, frontend/src/components/settings/VoiceprintCard.tsx`
+
+### 增量纪要最低条数与触发间隔界面可配置
+- **实现时间**: 2026-12-11
+- **业务功能概述**: 新增共享表单组件 IncrementalTriggerFields（默认 12 条 / 90 秒），同时接入 SummaryHeaderControls 开关旁快捷设置 Popover（并动态展示 Tooltip 策略）与 LlmSettingsCard 触发策略分区；useAppSettings 新增 updateIncrementalSettings 对接 PUT /api/config/summary 并同步重建 frontend/dist。
+- **核心入口/代码关联**: `frontend/src/components/settings/IncrementalTriggerFields.tsx, frontend/src/components/settings/LlmSettingsCard.tsx, frontend/src/components/summary/SummaryHeaderControls.tsx, frontend/src/hooks/useAppSettings.ts, frontend/src/api/configApi.ts, frontend/src/App.tsx`
+
+### start.bat 默认开发热更新启动模式 (npm run dev)
+- **实现时间**: 2026-12-11
+- **业务功能概述**: 更新根目录 `start.bat`（保持 UTF-8 无 BOM + CRLF）：在检测到 `npm` 与 `frontend\node_modules` 时优先在独立窗口拉起 Vite 开发服务器（`npm run dev -- --strictPort`，固定 `5173` 端口；若 `5173` 已监听则直接复用），待 `5173` 与 `8765` 就绪后打开 `http://localhost:5173/static/` 实现前端源码实时热更新（HMR），主窗口运行 `main.py` 并在退出时清理本次拉起的 `TXHY-Vite-Dev` 伴随进程；缺少 `npm` 或 `frontend\node_modules` 时自动回退至 `http://127.0.0.1:8765` 静态托管模式。
+- **核心入口/代码关联**: `start.bat, frontend/vite.config.ts, tests/unit/test_start_bat.py, src/api/server.py`
+
 <!-- FEATURE_LIST_END -->
 
 ---
@@ -192,13 +207,14 @@ sequenceDiagram
 | 前端模块 | `Clipboard & Export` (`copyText`, `copyRichMarkdown`, `downloadMeetingArchive`) | `frontend/src/utils/clipboard.ts` | 剪贴板复制、Blob 下载与导出文件名解析 |
 | 前端模块 | `desktopWindowBridge` (`createDesktopWindowBridge`, `resolveDesktopBridgeCredentials`, `consumeDesktopBridgeCredentials`), `desktopUpdateBridge` (`createDesktopUpdateBridge`), `createDesktopRequester` | `frontend/src/desktop/desktopWindowBridge.ts`, `frontend/src/desktop/desktopUpdateBridge.ts`, `frontend/src/desktop/desktopHttp.ts` | 桌面端 URL hash 窗口控制凭据消费与复用、回环 HTTP 公共请求器、`window` 与 `update` 桌面桥接（浏览器下不可用降级） |
 | 前端模块 | `Clipboard & Export` (`copyText`, `copyRichMarkdown`, `downloadMeetingArchive`) | `frontend/src/utils/clipboard.ts` | 剪贴板复制、Blob 下载与导出文件名解析 |
-| 状态 Hooks | `useMeetingWorkspace` (`closeCurrentMeeting`, `deleteMeetings`, `meeting.title_updated`, `qaMode`, `qaTurns`, `askQuestion`), `useMergedAndVoiceQa`, `useQuickAnswer` (`askQuickAnswer`, `retryQuickAnswer`, `removeCard`), `useFloatingMode`, `useAppSettings`, `useAppUpdater`, `useViewport`, `useSystemTheme` | `frontend/src/hooks/` | 会中/会后状态调度、单次/追问多轮对话历史管理、批量删除清理与单次刷新、AI 快速回答远程监听与文案流调度（含原地重答与单卡清理）、桌面浮窗状态同步与切换、应用版本信息与自动更新状态机（静默检查/轮询/后台下载）、动态时间默认标题与 AI 自动命名 WS 同步、单场退出复位与 SSE 中止保护、联合问答与语音提问状态、断点和系统主题响应式适配 |
-| 组件与服务入口 | `App`, `TopControlBar`, `buildWorkbenchNavItems`, `TranscriptPanel`, `SummaryPanel`, `SummaryQaPanel`, `SummaryHeaderControls`, `ConfirmGenerateSummaryModal`, `QuickAnswerPanel`, `QuickAnswerCard`, `QuickAnswerFloatingView`, `QuickAnswerRoleModal`, `HistoryPanel`, `HistoryCard`, `ConfirmBatchDeleteModal`, `SettingsPanel`, `LlmSettingsCard`, `VoiceprintCard`, `StorageLocationCard`, `HardwareAsrCard`, `ModelDownloadProgress`, `GpuSetupModal`, `McpGuideCard`, `AboutView`, `AboutPanel`, `UpdateModal`, `ReleaseNotesModal`, `AppUpdateDialogs`, `RenameMeetingModal`, `MergedSummaryModal`, `_resolve_static_root` | `frontend/src/App.tsx`, `frontend/src/components/`, `src/api/server.py` | 全屏双栏/单列响应式工作台、纪要面板多轮追问（单次/追问模式切换与多轮渲染）、「AI 快速回答」独立页签、桌面快捷浮窗视图与角色定位设置、自定义数据与模型存储位置及迁移设置、独显 GPU 安装向导与模型下载实时进度展示、生成完整纪要与历史批量删除二次确认弹窗、「关于」页签与版本更新/日志弹窗、日期分组与等高历史卡片布局、全选切换与批量删除、关键词搜索与含纪要筛选、增量生成开关与停止中反馈、历史批量导入、多选合并与 MCP 指南托管 |
+| 状态 Hooks | `useMeetingWorkspace` (`closeCurrentMeeting`, `deleteMeetings`, `meeting.title_updated`, `meeting.auto_naming_finished`, `qaMode`, `qaTurns`, `askQuestion`), `useMergedAndVoiceQa`, `useQuickAnswer` (`askQuickAnswer`, `retryQuickAnswer`, `removeCard`), `useFloatingMode`, `useAppSettings`, `useAppUpdater`, `useViewport`, `useSystemTheme` | `frontend/src/hooks/` | 会中/会后状态调度、单次/追问多轮对话历史管理、批量删除清理与单次刷新、AI 快速回答远程监听与文案流调度（含原地重答与单卡清理）、桌面浮窗状态同步与切换、应用版本信息与自动更新状态机（静默检查/轮询/后台下载）、动态时间默认标题与 AI 自动命名 WS 同步（含竞态保护与终态收口兜底）、单场退出复位与 SSE 中止保护、联合问答与语音提问状态、断点和系统主题响应式适配 |
+| 组件与服务入口 | `App`, `TopControlBar`, `buildWorkbenchNavItems`, `TranscriptPanel`, `SummaryPanel`, `SummaryQaPanel`, `SummaryHeaderControls`, `ConfirmGenerateSummaryModal`, `QuickAnswerPanel`, `QuickAnswerCard`, `QuickAnswerFloatingView`, `QuickAnswerRoleModal`, `HistoryPanel`, `HistoryCard`, `ConfirmBatchDeleteModal`, `SettingsPanel`, `LlmSettingsCard`, `IncrementalTriggerFields`, `VoiceprintCard`, `StorageLocationCard`, `HardwareAsrCard`, `ModelDownloadProgress`, `GpuSetupModal`, `McpGuideCard`, `AboutView`, `AboutPanel`, `UpdateModal`, `ReleaseNotesModal`, `AppUpdateDialogs`, `RenameMeetingModal`, `MergedSummaryModal`, `_resolve_static_root` | `frontend/src/App.tsx`, `frontend/src/components/`, `src/api/server.py` | 全屏双栏/单列响应式工作台、纪要面板多轮追问（单次/追问模式切换与多轮渲染）、「AI 快速回答」独立页签、桌面快捷浮窗视图与角色定位设置、实时增量触发条件配置（工作台快捷弹窗与设置页复用）、自定义数据与模型存储位置及迁移设置、独显 GPU 安装向导与模型下载实时进度展示、生成完整纪要与历史批量删除二次确认弹窗、「关于」页签与版本更新/日志弹窗、日期分组与等高历史卡片布局、全选切换与批量删除、关键词搜索与含纪要筛选、增量生成开关与停止中反馈、历史批量导入、多选合并与 MCP 指南托管 |
 | 后端版本与系统接口 | `get_app_version`, `build_app_info`, `load_release_notes`, `AppUpdateChecker`, `GitHubReleaseSource`, `create_system_router` | `src/shared/version.py`, `src/core/app_update.py`, `src/adapters/github_release.py`, `src/api/routes_system.py` | 读取注入版本号与 `release-notes.md`、提供 `/api/system/{app-info,release-notes,update/check}` 供浏览器及调试模式查看版本与检查更新 |
 | 独显安装与模型管理 | `DownloadProgressTracker`, `ModelDownloadManager`, `probe_nvidia_hardware`, `inspect_gpu_models`, `build_gpu_install_script`, `GpuModelDownloadManager`, `download_gpu_install_script`, `download_models`, `download_gpu_models`, `_probe_capabilities (is_frozen)` | `src/shared/download_progress.py`, `src/shared/model_manager.py`, `src/shared/gpu_installer.py`, `src/api/routes_config.py`, `src/api/container.py`, `install_gpu.bat` | 线程安全模型下载进度追踪（字节/百分比/速率/ETA/解压阶段）、离线 ONNX 流式分块下载及镜像重试复位、ModelScope 缓存增量监控、NVIDIA 硬件显卡探测、一键批处理脚本（UTF-8 CRLF）生成与下载、打包态 (`is_frozen`) GPU 安装边界提示及网页端后台预下载模型权重 |
 | 语音提问采集 | `QaVoiceRecorder`, `create_qa_router`, `MeetingPipeline.add_chunk_tap` / `set_chunk_tap` | `src/core/qa_voice_recorder.py`, `src/api/routes_qa.py`, `src/core/meeting_pipeline.py` | 追问栏「听远程提问」按需录音（监听中走多订阅键只读分片 Tap、待机开独立 Loopback 流）及 ASR 自动识别发送 |
 | AI 快速回答监听 | `QuickAnswerListener`, `build_quick_answer_system_prompt`, `stream_quick_answer`, `create_quick_answer_router` | `src/core/quick_answer.py`, `src/api/routes_quick_answer.py`, `src/api/ws_stream.py` | 「AI 快速回答」独立远程扬声器连续监听（Tap/独立 Loopback 流）、VAD 自动断句、外语译文+话术流式回答、自定义角色定位持久化注入及可选会议上下文关联 |
 | 音频双通道控制 | `WindowsDualAudioSource.set_channel_enabled`, `DualChannelVadSegmenter.flush_channel`, `MeetingPipeline.set_audio_channels`, `update_audio_channels` | `src/core/audio_capture.py`, `src/core/vad_segmenter.py`, `src/core/meeting_pipeline.py`, `src/api/routes_config.py` | 本地麦克风与远端扬声器 Loopback 独立开关、会中流热启停、VAD 冲刷重置及 `PUT /api/config/audio` + `audio.channels` WS 同步 |
+| 声纹录入、导入与匹配 | `decode_audio_bytes`, `prepareVoiceprintAudioPayload`, `SileroSpeechGate.split_speech_regions_with_bounds`, `SpeakerChangeSplitter`, `SpeakerManager`, `import_voiceprint`, `VoiceprintCard` (`VOICEPRINT_READING_SCRIPTS`) | `src/core/audio_loader.py`, `src/core/speech_gate.py`, `src/core/speaker_splitter.py`, `src/core/speaker_manager.py`, `src/api/routes_config.py`, `frontend/src/utils/audioFile.ts`, `frontend/src/components/settings/VoiceprintCard.tsx` | 声纹库匹配阈值统一 (`0.55`) 与界面联动告警、去静音纯人声 `voiced_samples` 对齐、朗读参考文案与 4s 录制倒计时、以及本地音频文件解码重采样导入多样本融合 |
 <!-- SYMBOL_TABLE_END -->
 
 ---
@@ -217,6 +233,9 @@ sequenceDiagram
 ## 6. 模块变更历史 (Change History)
 
 <!-- MODULE_CHANGELOG_START -->
+- `2026-12-11`: 实现业务功能点【start.bat 默认开发热更新启动模式 (npm run dev)】。
+- `2026-12-11`: 实现业务功能点【增量纪要最低条数与触发间隔界面可配置】。
+- `2026-12-11`: 实现业务功能点【声纹库匹配修复、朗读参考文本与音频文件导入声纹】。
 - `2026-12-10`: 实现业务功能点【「关于」页签、更新日志与版本自动更新交互】。
 - `2026-12-10`: 实现业务功能点【问答区「单次提问 / 追问模式」多轮上下文对话】。
 - `2026-12-10`: 实现业务功能点【离线 ONNX 与独显大模型实时下载进度展示】。

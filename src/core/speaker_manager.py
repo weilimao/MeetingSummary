@@ -99,14 +99,18 @@ class SpeakerManager:
         if not self._config.enabled or self._embedding_engine is None:
             return self._fallback_speaker(is_local=is_local)
 
-        emb_samples = segment.samples
-        voiced_ms = segment.duration_ms
-        if self._speech_gate is not None and not segment.speech_gated:
-            pure = self._speech_gate.extract_pure_speech(segment.samples, segment.sample_rate)
-            if pure is None or pure.size == 0:
-                return self._fallback_speaker(is_local=is_local)
-            emb_samples = pure
-            voiced_ms = int(round(pure.size * 1000 / segment.sample_rate))
+        if segment.voiced_samples is not None and segment.voiced_samples.size > 0:
+            emb_samples = segment.voiced_samples
+            voiced_ms = int(round(emb_samples.size * 1000 / max(1, segment.sample_rate)))
+        else:
+            emb_samples = segment.samples
+            voiced_ms = segment.duration_ms
+            if self._speech_gate is not None and not segment.speech_gated:
+                pure = self._speech_gate.extract_pure_speech(segment.samples, segment.sample_rate)
+                if pure is None or pure.size == 0:
+                    return self._fallback_speaker(is_local=is_local)
+                emb_samples = pure
+                voiced_ms = int(round(pure.size * 1000 / segment.sample_rate))
 
         if voiced_ms < self._config.min_embedding_duration_ms:
             return self._fallback_speaker(is_local=is_local)
@@ -338,11 +342,9 @@ class SpeakerManager:
         if voiced_ms < 1000:
             raise ValueError(f"有效人声过短（{voiced_ms}ms），请连续说话至少 1.5 秒。")
 
-        emb = self._embedding_engine.extract_embedding(emb_samples, sample_rate)
-        if emb is None:
+        norm_emb = self._extract_enrollment_embedding(emb_samples, sample_rate, voiced_ms)
+        if norm_emb is None:
             raise RuntimeError("声纹特征提取失败，请检查离线声纹模型是否已下载。")
-
-        norm_emb = normalize_embedding(emb)
         existing_vp = next(
             (vp for vp in self._registered if vp.display_name == cleaned_name and vp.embedding is not None),
             None,
@@ -358,7 +360,7 @@ class SpeakerManager:
                 is_registered=True,
                 embedding=merged_vec,
                 sample_count=w + 1,
-                anchor_duration_ms=max(existing_vp.anchor_duration_ms, voiced_ms),
+                anchor_duration_ms=voiced_ms,
             )
         else:
             profile = SpeakerProfile(
@@ -374,6 +376,36 @@ class SpeakerManager:
         self._repo.upsert_voiceprint(profile)
         self.reload_registry()
         return profile
+
+    def _extract_enrollment_embedding(
+        self,
+        samples: np.ndarray,
+        sample_rate: int,
+        voiced_ms: int,
+    ) -> Optional[np.ndarray]:
+        """Extract normalized voiceprint vector; blend up to 3 core windows for long imported audio."""
+        assert self._embedding_engine is not None
+        if voiced_ms <= 5000 or sample_rate <= 0:
+            emb = self._embedding_engine.extract_embedding(samples, sample_rate)
+            return normalize_embedding(emb) if emb is not None else None
+
+        win_samples = int(3.5 * sample_rate)
+        if samples.size <= win_samples:
+            emb = self._embedding_engine.extract_embedding(samples, sample_rate)
+            return normalize_embedding(emb) if emb is not None else None
+
+        max_chunks = 3
+        span = samples.size - win_samples
+        starts = sorted({int(round(span * i / (max_chunks - 1))) for i in range(max_chunks)})
+        vectors: list[np.ndarray] = []
+        for st in starts:
+            chunk = samples[st : st + win_samples]
+            emb = self._embedding_engine.extract_embedding(chunk, sample_rate)
+            if emb is not None:
+                vectors.append(normalize_embedding(emb))
+        if not vectors:
+            return None
+        return normalize_embedding(np.mean(vectors, axis=0))
 
     @staticmethod
     def _select_core_speech(

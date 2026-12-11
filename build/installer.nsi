@@ -39,6 +39,7 @@ RequestExecutionLevel admin
 
 !include "MUI2.nsh"
 !include "LogicLib.nsh"
+!include "FileFunc.nsh"
 
 !define MUI_ICON "${ICON_PATH}"
 !define MUI_UNICON "${ICON_PATH}"
@@ -62,8 +63,58 @@ InstallDir "$PROGRAMFILES64\${PRODUCT_ENG_NAME}"
 InstallDirRegKey HKLM "${UNINST_REG_KEY}" "InstallLocation"
 ShowInstDetails show
 
+; 去除字符串首尾成对或残余的双引号，供解析注册表路径使用
+Function StripSurroundingQuotes
+  Exch $0
+  Push $1
+  StrCpy $1 $0 1
+  ${If} $1 == '"'
+    StrCpy $0 $0 "" 1
+  ${EndIf}
+  StrCpy $1 $0 1 -1
+  ${If} $1 == '"'
+    StrCpy $0 $0 -1
+  ${EndIf}
+  Pop $1
+  Exch $0
+FunctionEnd
+
 Function .onInit
   SetRegView 64
+
+  ; 若命令行显式传入 /D=...，保留 NSIS 解析出的 $INSTDIR；否则从 64 位（及 32 位兼容）卸载注册表读取历史安装目录
+  ${GetParameters} $0
+  ${GetOptions} $0 "/D=" $1
+  ${If} ${Errors}
+    ReadRegStr $0 HKLM "${UNINST_REG_KEY}" "InstallLocation"
+    ${If} $0 == ""
+      SetRegView 32
+      ReadRegStr $0 HKLM "${UNINST_REG_KEY}" "InstallLocation"
+      SetRegView 64
+    ${EndIf}
+    ${If} $0 == ""
+      ReadRegStr $1 HKLM "${UNINST_REG_KEY}" "UninstallString"
+      ${If} $1 == ""
+        SetRegView 32
+        ReadRegStr $1 HKLM "${UNINST_REG_KEY}" "UninstallString"
+        SetRegView 64
+      ${EndIf}
+      ${If} $1 != ""
+        Push $1
+        Call StripSurroundingQuotes
+        Pop $1
+        ${GetParent} $1 $0
+      ${EndIf}
+    ${EndIf}
+    ${If} $0 != ""
+      Push $0
+      Call StripSurroundingQuotes
+      Pop $0
+      ${If} $0 != ""
+        StrCpy $INSTDIR $0
+      ${EndIf}
+    ${EndIf}
+  ${EndIf}
 FunctionEnd
 
 Var UnlockTries
@@ -149,6 +200,7 @@ Section "MainApplication" SEC01
   WriteRegDWORD HKLM "${UNINST_REG_KEY}" "NoModify" 1
   WriteRegDWORD HKLM "${UNINST_REG_KEY}" "NoRepair" 1
 
+  SetOutPath "$INSTDIR"
   ; 应用内静默升级完成后自动拉起新版本（交互安装由完成页「立即启动」控制）
   ${If} ${Silent}
     Exec '"$INSTDIR\${PRODUCT_EXE}"'

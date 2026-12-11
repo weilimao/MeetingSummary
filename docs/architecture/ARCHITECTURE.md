@@ -1,7 +1,7 @@
 # TXHYMeetingSummary 系统架构全景说明书 (System Architecture Blueprint)
 
 > **版本 (Version)**: 1.0.0  
-> **更新时间 (Last Updated)**: 2026-12-10  
+> **更新时间 (Last Updated)**: 2026-12-11  
 > **状态 (Status)**: 持续迭代 (Active Living Document)
 
 ---
@@ -52,7 +52,7 @@ graph TD
 <!-- MODULE_TABLE_START -->
 | 模块名称 (Name) | 职责说明 (Description) | 详细架构文档 (Documentation) | 最后变更 (Last Updated) |
 | :--- | :--- | :--- | :--- |
-| **前端交互与 Markdown 渲染导出** (`web_ui`) | 提供分角色逐字稿展示、AI 纪要/追问 Markdown 富排版渲染、源码切换、剪贴板复制及完整归档预览与下载。 | [modules/web_ui/README.md](modules/web_ui/README.md) | 2026-12-10 |
+| **前端交互与 Markdown 渲染导出** (`web_ui`) | 提供分角色逐字稿展示、AI 纪要/追问 Markdown 富排版渲染、源码切换、剪贴板复制及完整归档预览与下载。 | [modules/web_ui/README.md](modules/web_ui/README.md) | 2026-12-11 |
 | **会议 Markdown 归档与导出** (`meeting_export`) | 生成包含会议元信息、完整/增量纪要及分角色逐字稿的 Markdown 文档，提供安全文件名构造、附件下载与级联删除归档清理。 | [modules/meeting_export/README.md](modules/meeting_export/README.md) | 2026-12-08 |
 | **会议实时增量与分段总结** (`meeting_summarizer`) | 提供基于游标过滤、有界上下文与确定性拼接的实时增量纪要生成、分章节深度终版纪要流式输出及会议追问。 | [modules/meeting_summarizer/README.md](modules/meeting_summarizer/README.md) | 2026-12-10 |
 | **MCP 外部 AI 接入服务** (`meeting_mcp`) | 提供零依赖 JSON-RPC 2.0 MCP 协议核心、Streamable HTTP (/mcp) 与独立 Stdio 命令行入口，供外部 AI 客户端读取或触发完整/增量会议纪要及逐字稿。 | [modules/meeting_mcp/README.md](modules/meeting_mcp/README.md) | 2026-12-09 |
@@ -72,6 +72,12 @@ graph TD
 ## 6. 最近架构与功能变更流 (Recent Feature & Architecture Changes)
 
 <!-- CHANGE_LOG_START -->
+- `2026-12-11`: 业务模块 [`desktop_packaging`](modules/desktop_packaging/README.md) 新增功能特性【**安装与静默更新自动定位历史安装目录**】: 修复 `build/installer.nsi` 在 `.onInit` 先执行 `SetRegView 64` 后从 64 位（及 32 位兼容）HKLM 卸载注册表读取 `InstallLocation`/`UninstallString` 回填 `$INSTDIR` 并尊重命令行 `/D=`，在静默升级重启前重置 `SetOutPath "$INSTDIR"`；`desktop/internal/update/installer_windows.go` 新增 `resolveInstallArgs` 在检测到同级 `uninstall.exe` 时自动附带 `/S /D=<当前安装目录>`，确保手动覆写安装与应用内更新重启均落盘并启动于原选择目录；补充 Go/Python 单元测试。
+- `2026-12-11`: 业务模块 [`web_ui`](modules/web_ui/README.md) 新增功能特性【**start.bat 默认开发热更新启动模式 (npm run dev)**】: 更新 `start.bat` 在检测到 `npm` 与 `frontend\node_modules` 时优先复用或拉起独立 Vite HMR 进程（`npm run dev -- --strictPort`，端口 `5173`），等待 `5173` 与 `8765` 就绪后打开 `http://localhost:5173/static/` 并在主窗口运行 `main.py`（退出时清理本次拉起的 `TXHY-Vite-Dev` 进程）；无前端开发依赖时自动回退至 `http://127.0.0.1:8765` 静态托管模式，同步更新 `tests/unit/test_start_bat.py`。
+- `2026-12-11`: 业务模块 [`web_ui`](modules/web_ui/README.md) 新增功能特性【**增量纪要最低条数与触发间隔界面可配置**】: 新增共享表单组件 IncrementalTriggerFields（默认 12 条 / 90 秒），同时接入 SummaryHeaderControls 开关旁快捷设置 Popover（并动态展示 Tooltip 策略）与 LlmSettingsCard 触发策略分区；useAppSettings 新增 updateIncrementalSettings 对接 PUT /api/config/summary 并同步重建 frontend/dist。
+- `2026-12-11`: 业务模块 [`meeting_summarizer`](modules/meeting_summarizer/README.md) 新增功能特性【**实时增量纪要最低条数默认 12 条与触发参数热更新**】: 将 LLMConfig.summary_min_new_turns 默认值调整为 12（与 summary_interval_seconds 默认 90 秒配套），修改 MeetingPipeline._auto_summary_loop 在每轮检测中动态读取条数与间隔阈值以支持会中热生效；GET /api/config 补全返回 summary_min_new_turns，PUT /api/config/summary 新增 summary_interval_seconds(15~3600) 与 summary_min_new_turns(1~200) 校验及持久化。
+- `2026-12-11`: 业务模块 [`web_ui`](modules/web_ui/README.md) 新增功能特性【**声纹库匹配修复、朗读参考文本与音频文件导入声纹**】: 将 SpeakerConfig 与 config.example.yaml 默认 registry_match_threshold 对齐为 0.55 并在 PUT /api/config/speaker 与 VoiceprintCard 开放「声纹库匹配灵敏度」及旧版 0.72 偏高阈值一键修正提醒；新增 SpeechSegment.voiced_samples 携带 Silero 去边缘静音纯人声供 SpeakerManager 提取特征（零额外 VAD 开销）；新增 src/core/audio_loader.py 与 POST /api/config/voiceprints/import（JSON+Base64，soundfile/wave 解码并支持长录音多段均值融合）；VoiceprintCard 新增可切换的 4 组朗读参考文本、4 秒倒计时录制与音频文件导入入口（audioFile.ts 兼容浏览器端 m4a/aac/webm 转 16kHz WAV），同步重建 frontend/dist。
+- `2026-12-11`: 业务模块 [`meeting_summarizer`](modules/meeting_summarizer/README.md) 新增功能特性【**会后 AI 自动命名 WebSocket 实时广播与终态收口修复**】: 在 ws_stream.STREAM_TOPICS 补全 meeting.title_updated 与 meeting.auto_naming_finished 订阅转发；routes_meeting._auto_name_meeting_after_stop 增加 45s 超时保护与 finally 终态收口广播，update_meeting_title 同步广播 manual 标题更新；前端 useMeetingWorkspace 处理 meeting.auto_naming_finished、增加 autoNamingResolvedRef 消除停麦后置加载竞态并添加 5s×10 次详情轮询兜底，同步重建 frontend/dist。
 - `2026-12-10`: 业务模块 [`web_ui`](modules/web_ui/README.md) 新增功能特性【**「关于」页签、更新日志与版本自动更新交互**】: 新增 src/shared/version.py、src/core/app_update.py、src/adapters/github_release.py 与 src/api/routes_system.py 提供 /api/system/{app-info,release-notes,update/check} 兜底接口；前端抽出 desktopHttp.ts 并新增 desktopUpdateBridge.ts 与 useAppUpdater Hook（启动静默检查、500ms 进度轮询、后台下载、桌面/浏览器双模式兼容）；在 workbenchNav 末位新增「关于」Tab（有新版本显示红点徽标）并新增 AboutPanel、UpdateModal、ReleaseNotesModal 与 about.css，同步构建 frontend/dist。
 - `2026-12-10`: 业务模块 [`desktop_packaging`](modules/desktop_packaging/README.md) 新增功能特性【**GitHub Actions 自动发布与桌面端应用内静默更新**】: 修正 .gitignore 跟踪 build/txhy-server.spec 与 build/installer.nsi，新增 .github/workflows/build.yml、release-notes.md 与 scripts/extract_release_notes.ps1 支持 v* Tag 自动构建 Windows 安装包并发布 GitHub Release；新增 desktop/version.go 与 desktop/internal/update 包（系统代理、语义版本对比、%LOCALAPPDATA% 缓存与 SHA256 校验、ShellExecuteW runas /S 静默安装），通过 windowctl.Server.Mount 暴露受 X-Desktop-Token 保护的 /api/app/info、/api/app/open-url 与 /api/update/* 接口；installer.nsi 增加锁等待、清理旧 backend 与静默升级自启逻辑，sidecar 向后端注入 TXHY_APP_VERSION。
 - `2026-12-10`: 业务模块 [`web_ui`](modules/web_ui/README.md) 新增功能特性【**问答区「单次提问 / 追问模式」多轮上下文对话**】: 从 SummaryPanel 拆分独立 SummaryQaPanel 并提供「单次提问 / 追问模式」切换；useMeetingWorkspace 维护多轮 qaTurns 与请求序号防竞态保护，在追问模式下自动附带前序已完成问答轮次发起单场或跨会议合并追问，展示「提问 / 追问 #N」气泡流与「新对话」清空入口，并在切换会议、开麦重开或切换联合问答时自动隔离重置，同步构建 frontend/dist。

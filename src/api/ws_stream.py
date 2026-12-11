@@ -15,6 +15,8 @@ STREAM_TOPICS = (
     "summary.updated",
     "speaker.renamed",
     "meeting.status",
+    "meeting.title_updated",
+    "meeting.auto_naming_finished",
     "audio.level",
     "audio.channels",
     "pipeline.error",

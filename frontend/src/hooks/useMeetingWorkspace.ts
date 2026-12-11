@@ -73,6 +73,7 @@ export function useMeetingWorkspace(options?: UseMeetingWorkspaceOptions) {
   const qaTurnsRef = useRef<QaConversationTurn[]>(qaTurns);
   qaTurnsRef.current = qaTurns;
   const qaRequestSeqRef = useRef<number>(0);
+  const autoNamingResolvedRef = useRef<Map<string, { title?: string; done: boolean }>>(new Map());
 
   const resetWorkspaceState = useCallback((resetOpts?: { clearQa?: boolean }) => {
     setCurrentMeetingId(null);
@@ -161,6 +162,7 @@ export function useMeetingWorkspace(options?: UseMeetingWorkspaceOptions) {
       if (!isLive) {
         setMeters(DEFAULT_METERS);
       }
+      return data;
     },
     [syncSpeakersFromTurns],
   );
@@ -189,6 +191,7 @@ export function useMeetingWorkspace(options?: UseMeetingWorkspaceOptions) {
       if (msg.topic === "meeting.title_updated") {
         const updatedId = msg.payload.meeting_id;
         const nextTitle = msg.payload.title;
+        autoNamingResolvedRef.current.set(updatedId, { title: nextTitle, done: true });
         if (currentMeetingIdRef.current === updatedId) {
           setMeetingTitle(nextTitle);
         }
@@ -203,6 +206,15 @@ export function useMeetingWorkspace(options?: UseMeetingWorkspaceOptions) {
                 item.meeting_id === updatedId ? { ...item, title: nextTitle } : item,
               )
             : prev,
+        );
+        return;
+      }
+
+      if (msg.topic === "meeting.auto_naming_finished") {
+        const finishedId = msg.payload.meeting_id;
+        autoNamingResolvedRef.current.set(finishedId, { done: true });
+        setSaveBanner((prev) =>
+          prev && prev.meetingId === finishedId ? { ...prev, autoNaming: false } : prev,
         );
         return;
       }
@@ -272,12 +284,65 @@ export function useMeetingWorkspace(options?: UseMeetingWorkspaceOptions) {
     return unsubscribe;
   }, [refreshHistoryList]);
 
+  useEffect(() => {
+    if (!saveBanner?.autoNaming) return;
+    const targetMeetingId = saveBanner.meetingId;
+    const initialTitle = saveBanner.title;
+    let cancelled = false;
+    let attempts = 0;
+    const MAX_ATTEMPTS = 10;
+    const POLL_INTERVAL_MS = 5000;
+
+    const timer = window.setInterval(async () => {
+      if (cancelled) return;
+      attempts += 1;
+      try {
+        const detail = await meetingApi.getDetail(targetMeetingId);
+        if (cancelled) return;
+        const latestTitle = detail.meeting?.title || "";
+        const titleUpdated =
+          Boolean(latestTitle) &&
+          latestTitle !== initialTitle &&
+          !isDefaultMeetingTitle(latestTitle);
+        if (titleUpdated) {
+          autoNamingResolvedRef.current.set(targetMeetingId, { title: latestTitle, done: true });
+          if (currentMeetingIdRef.current === targetMeetingId) {
+            setMeetingTitle(latestTitle);
+          }
+          setSaveBanner((prev) =>
+            prev && prev.meetingId === targetMeetingId
+              ? { ...prev, title: latestTitle, autoNaming: false }
+              : prev,
+          );
+          refreshHistoryList().catch(() => {});
+          window.clearInterval(timer);
+          return;
+        }
+      } catch {
+        // Ignore transient polling errors; timeout below guarantees UI recovery.
+      }
+      if (attempts >= MAX_ATTEMPTS) {
+        autoNamingResolvedRef.current.set(targetMeetingId, { done: true });
+        setSaveBanner((prev) =>
+          prev && prev.meetingId === targetMeetingId ? { ...prev, autoNaming: false } : prev,
+        );
+        window.clearInterval(timer);
+      }
+    }, POLL_INTERVAL_MS);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+  }, [saveBanner?.autoNaming, saveBanner?.meetingId, saveBanner?.title, refreshHistoryList]);
+
   const toggleListening = useCallback(async () => {
     if (!isRunning) {
       const effectiveTitle = isDefaultMeetingTitle(meetingTitle)
         ? formatDefaultMeetingTitle()
         : meetingTitle.trim();
       const res = await meetingApi.start(effectiveTitle);
+      autoNamingResolvedRef.current.delete(res.meeting.meeting_id);
       setCurrentMeetingId(res.meeting.meeting_id);
       setMeetingTitle(res.meeting.title);
       setTurns([]);
@@ -302,6 +367,9 @@ export function useMeetingWorkspace(options?: UseMeetingWorkspaceOptions) {
     }
 
     let stopRes;
+    if (currentMeetingId) {
+      autoNamingResolvedRef.current.delete(currentMeetingId);
+    }
     setIsStopping(true);
     try {
       stopRes = await meetingApi.stop({
@@ -318,18 +386,25 @@ export function useMeetingWorkspace(options?: UseMeetingWorkspaceOptions) {
     }
     setIsRunning(false);
     setMeters(DEFAULT_METERS);
-    await loadMeeting(stopRes.meeting.meeting_id);
+    const loadedDetail = await loadMeeting(stopRes.meeting.meeting_id);
     await refreshHistoryList();
     const incCnt = stopRes.incremental_summary_count ?? 0;
     const finCnt = stopRes.final_summary_count ?? 0;
     const turnCnt = stopRes.turn_count ?? turns.length;
+    const resolved = autoNamingResolvedRef.current.get(stopRes.meeting.meeting_id);
+    const latestTitle = loadedDetail.meeting?.title || stopRes.meeting.title;
+    const loadedTitleChanged =
+      latestTitle !== stopRes.meeting.title && !isDefaultMeetingTitle(latestTitle);
+    const effectiveTitle = resolved?.title || latestTitle;
+    const stillAutoNaming =
+      Boolean(stopRes.auto_naming_scheduled) && !resolved?.done && !loadedTitleChanged;
     setSaveBanner({
       meetingId: stopRes.meeting.meeting_id,
-      title: stopRes.meeting.title,
+      title: effectiveTitle,
       turnCount: turnCnt,
       incCount: incCnt,
       finCount: finCnt,
-      autoNaming: Boolean(stopRes.auto_naming_scheduled),
+      autoNaming: stillAutoNaming,
     });
   }, [currentMeetingId, isRunning, loadMeeting, meetingTitle, refreshHistoryList, turns.length]);
 
@@ -339,6 +414,12 @@ export function useMeetingWorkspace(options?: UseMeetingWorkspaceOptions) {
       if (!currentMeetingId || !trimmed) return;
       try {
         await meetingApi.updateTitle(currentMeetingId, trimmed);
+        autoNamingResolvedRef.current.set(currentMeetingId, { title: trimmed, done: true });
+        setSaveBanner((prev) =>
+          prev && prev.meetingId === currentMeetingId
+            ? { ...prev, title: trimmed, autoNaming: false }
+            : prev,
+        );
         await refreshHistoryList();
       } catch (err) {
         setPipelineError(`标题保存失败：${(err as Error).message}`);
@@ -355,11 +436,14 @@ export function useMeetingWorkspace(options?: UseMeetingWorkspaceOptions) {
       }
       const res = await meetingApi.updateTitle(meetingId, trimmed);
       const updatedTitle = res.meeting?.title || trimmed;
+      autoNamingResolvedRef.current.set(meetingId, { title: updatedTitle, done: true });
       if (currentMeetingIdRef.current === meetingId) {
         setMeetingTitle(updatedTitle);
       }
       setSaveBanner((prev) =>
-        prev && prev.meetingId === meetingId ? { ...prev, title: updatedTitle } : prev,
+        prev && prev.meetingId === meetingId
+          ? { ...prev, title: updatedTitle, autoNaming: false }
+          : prev,
       );
       await refreshHistoryList();
       return res.meeting;

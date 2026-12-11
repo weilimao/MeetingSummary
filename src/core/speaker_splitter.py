@@ -38,11 +38,22 @@ class SpeakerChangeSplitter:
             return []
 
         if self._speech_gate is not None:
-            regions = self._speech_gate.split_speech_regions(segment.samples, segment.sample_rate)
-            if not regions:
+            split_with_bounds = getattr(self._speech_gate, "split_speech_regions_with_bounds", None)
+            if callable(split_with_bounds):
+                region_pairs = split_with_bounds(segment.samples, segment.sample_rate)
+            else:
+                region_pairs = [
+                    (region, region)
+                    for region in self._speech_gate.split_speech_regions(
+                        segment.samples,
+                        segment.sample_rate,
+                    )
+                ]
+            if not region_pairs:
                 return []
         else:
-            regions = [(0, int(segment.samples.size))]
+            full = (0, int(segment.samples.size))
+            region_pairs = [(full, full)]
 
         sr = segment.sample_rate
         min_piece_samples = int(0.20 * sr)
@@ -50,7 +61,7 @@ class SpeakerChangeSplitter:
         output: list[SpeechSegment] = []
         already_gated = self._speech_gate is not None
 
-        for r_start, r_end in regions:
+        for (r_start, r_end), (core_start, core_end) in region_pairs:
             sub_samples = segment.samples[r_start:r_end]
             if sub_samples.size < min_piece_samples:
                 continue
@@ -73,6 +84,12 @@ class SpeakerChangeSplitter:
                     continue
                 abs_start = r_start + c_start
                 abs_end = r_start + c_end
+                voiced_slice: Optional[np.ndarray] = None
+                if already_gated:
+                    v_start = max(abs_start, core_start)
+                    v_end = min(abs_end, core_end)
+                    if v_end > v_start:
+                        voiced_slice = segment.samples[v_start:v_end]
                 start_ms = segment.start_ms + int(round(abs_start * 1000 / sr))
                 end_ms = segment.start_ms + int(round(abs_end * 1000 / sr))
                 output.append(
@@ -84,6 +101,7 @@ class SpeakerChangeSplitter:
                         start_ms=start_ms,
                         end_ms=max(start_ms + 1, end_ms),
                         speech_gated=already_gated,
+                        voiced_samples=voiced_slice,
                     )
                 )
 

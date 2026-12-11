@@ -31,7 +31,8 @@ function createMockConfig(enableIncremental = true) {
     llm: {
       active_profile: "openai_default",
       enable_incremental_summary: enableIncremental,
-      summary_interval_seconds: 60,
+      summary_interval_seconds: 90,
+      summary_min_new_turns: 12,
       summary_detail_level: "detailed",
       detail_level_presets: [{ code: "detailed", label: "篇幅：详尽细节（推荐）" }],
       profiles: {
@@ -126,11 +127,19 @@ describe("Incremental summary switch and stop-time flush UI", () => {
         if (typeof body.enable_incremental_summary === "boolean") {
           mockConfig.llm.enable_incremental_summary = body.enable_incremental_summary;
         }
+        if (typeof body.summary_interval_seconds === "number") {
+          mockConfig.llm.summary_interval_seconds = body.summary_interval_seconds;
+        }
+        if (typeof body.summary_min_new_turns === "number") {
+          mockConfig.llm.summary_min_new_turns = body.summary_min_new_turns;
+        }
         return new Response(
           JSON.stringify({
             ok: true,
             summary_detail_level: mockConfig.llm.summary_detail_level,
             enable_incremental_summary: mockConfig.llm.enable_incremental_summary,
+            summary_interval_seconds: mockConfig.llm.summary_interval_seconds,
+            summary_min_new_turns: mockConfig.llm.summary_min_new_turns,
           }),
           { status: 200 },
         );
@@ -217,6 +226,33 @@ describe("Incremental summary switch and stop-time flush UI", () => {
     await waitFor(() => {
       expect(screen.getByText(/增量纪要 1 次/)).toBeInTheDocument();
       expect(screen.getByText(/结束监听自动生成最后一次增量纪要/)).toBeInTheDocument();
+    });
+  }, 30000);
+
+  it("allows configuring min new turns and interval via workbench popover", async () => {
+    render(<App />);
+
+    const triggerBtn = await screen.findByRole("button", { name: "增量触发设置" });
+    fireEvent.click(triggerBtn);
+
+    const minTurnsInput = await screen.findByRole("spinbutton", { name: "最低新增发言条数" });
+    const intervalInput = screen.getByRole("spinbutton", { name: "最小触发间隔" });
+    expect(minTurnsInput).toHaveValue("12");
+    expect(intervalInput).toHaveValue("90");
+
+    fireEvent.change(minTurnsInput, { target: { value: "16" } });
+    fireEvent.change(intervalInput, { target: { value: "120" } });
+    fireEvent.click(screen.getByRole("button", { name: /保存触发策略/ }));
+
+    await waitFor(() => {
+      const putCall = fetchMock.mock.calls.find(
+        ([u, init]) => String(u).includes("/api/config/summary") && init?.method === "PUT",
+      );
+      expect(putCall).toBeDefined();
+      expect(JSON.parse(String(putCall?.[1]?.body))).toEqual({
+        summary_interval_seconds: 120,
+        summary_min_new_turns: 16,
+      });
     });
   }, 30000);
 });

@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import base64
+import binascii
 from dataclasses import asdict
 import importlib.util
 import os
@@ -16,6 +18,7 @@ from pydantic import BaseModel, Field
 from src.api.container import AppContainer
 from src.api.routes_mcp import normalize_mcp_path
 from src.core.audio_capture import list_wasapi_devices, record_default_mic_sample
+from src.core.audio_loader import decode_audio_bytes
 from src.core.mcp_service import MeetingMcpService
 from src.core.storage_migrator import migrate_data_directory, validate_target_directory
 from src.core.summarizer import create_llm_provider
@@ -56,6 +59,8 @@ class UpdateLLMProfileRequest(BaseModel):
 class UpdateSummaryConfigRequest(BaseModel):
     summary_detail_level: Optional[Literal["compact", "standard", "detailed", "exhaustive"]] = None
     enable_incremental_summary: Optional[bool] = None
+    summary_interval_seconds: Optional[int] = Field(default=None, ge=15, le=3600)
+    summary_min_new_turns: Optional[int] = Field(default=None, ge=1, le=200)
 
 
 class UpdateASRConfigRequest(BaseModel):
@@ -81,6 +86,7 @@ class UpdatePowerProfileRequest(BaseModel):
 
 class UpdateSpeakerConfigRequest(BaseModel):
     local_multi_speaker: Optional[bool] = None
+    registry_match_threshold: Optional[float] = Field(default=None, ge=0.42, le=0.85)
     cluster_match_threshold: Optional[float] = Field(default=None, ge=0.42, le=0.85)
     enable_speaker_split: Optional[bool] = None
     sherpa_num_threads: Optional[int] = Field(default=None, ge=1, le=8)
@@ -95,6 +101,13 @@ class EnrollVoiceprintRequest(BaseModel):
     display_name: str = Field(min_length=1, max_length=64)
     role: str = Field(default="团队成员", max_length=64)
     duration_seconds: float = Field(default=3.0, ge=1.5, le=6.0)
+
+
+class ImportVoiceprintRequest(BaseModel):
+    display_name: str = Field(min_length=1, max_length=64)
+    role: str = Field(default="团队成员", max_length=64)
+    filename: str = Field(min_length=1, max_length=255)
+    audio_base64: str = Field(min_length=1, max_length=28_000_000)
 
 
 class UpdateStorageLocationRequest(BaseModel):
@@ -262,6 +275,7 @@ def create_config_router() -> APIRouter:
                 "active_profile": c.config.llm.active_profile,
                 "enable_incremental_summary": c.config.llm.enable_incremental_summary,
                 "summary_interval_seconds": c.config.llm.summary_interval_seconds,
+                "summary_min_new_turns": c.config.llm.summary_min_new_turns,
                 "summary_detail_level": c.config.llm.summary_detail_level,
                 "detail_level_presets": [
                     {"code": code, "label": item["label"]}
@@ -339,18 +353,29 @@ def create_config_router() -> APIRouter:
     @router.put("/summary")
     async def update_summary_config(body: UpdateSummaryConfigRequest, request: Request) -> dict:
         c = _get_container(request)
-        if body.summary_detail_level is None and body.enable_incremental_summary is None:
+        if (
+            body.summary_detail_level is None
+            and body.enable_incremental_summary is None
+            and body.summary_interval_seconds is None
+            and body.summary_min_new_turns is None
+        ):
             raise HTTPException(status_code=400, detail="请至少提供一项纪要设置参数")
         if body.summary_detail_level is not None:
             c.config.llm.summary_detail_level = body.summary_detail_level
             c.summarizer.set_detail_level(body.summary_detail_level)
         if body.enable_incremental_summary is not None:
             c.config.llm.enable_incremental_summary = body.enable_incremental_summary
+        if body.summary_interval_seconds is not None:
+            c.config.llm.summary_interval_seconds = body.summary_interval_seconds
+        if body.summary_min_new_turns is not None:
+            c.config.llm.summary_min_new_turns = body.summary_min_new_turns
         c.persist_config()
         return {
             "ok": True,
             "summary_detail_level": c.config.llm.summary_detail_level,
             "enable_incremental_summary": c.config.llm.enable_incremental_summary,
+            "summary_interval_seconds": c.config.llm.summary_interval_seconds,
+            "summary_min_new_turns": c.config.llm.summary_min_new_turns,
         }
 
     @router.post("/llm/test")
@@ -410,6 +435,8 @@ def create_config_router() -> APIRouter:
         c = _get_container(request)
         if body.local_multi_speaker is not None:
             c.config.speaker.local_multi_speaker = body.local_multi_speaker
+        if body.registry_match_threshold is not None:
+            c.config.speaker.registry_match_threshold = body.registry_match_threshold
         if body.cluster_match_threshold is not None:
             c.config.speaker.cluster_match_threshold = body.cluster_match_threshold
         if body.enable_speaker_split is not None:
@@ -421,6 +448,7 @@ def create_config_router() -> APIRouter:
         return {
             "ok": True,
             "local_multi_speaker": c.config.speaker.local_multi_speaker,
+            "registry_match_threshold": c.config.speaker.registry_match_threshold,
             "cluster_match_threshold": c.config.speaker.cluster_match_threshold,
             "enable_speaker_split": c.config.speaker.enable_speaker_split,
             "sherpa_num_threads": c.config.speaker.sherpa_num_threads,
@@ -490,11 +518,52 @@ def create_config_router() -> APIRouter:
                     "role": profile.role,
                     "sample_count": profile.sample_count,
                 },
+                "voiced_ms": profile.anchor_duration_ms,
             }
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         except Exception as exc:
             raise HTTPException(status_code=500, detail=f"声纹录入失败: {exc}") from exc
+
+    @router.post("/voiceprints/import")
+    async def import_voiceprint(body: ImportVoiceprintRequest, request: Request) -> dict:
+        c = _get_container(request)
+        try:
+            raw_b64 = body.audio_base64.strip()
+            if "," in raw_b64 and raw_b64.lower().startswith("data:"):
+                raw_b64 = raw_b64.split(",", 1)[1]
+            audio_bytes = base64.b64decode(raw_b64, validate=True)
+        except (ValueError, binascii.Error) as exc:
+            raise HTTPException(status_code=400, detail="音频文件编码格式无效。") from exc
+
+        try:
+            samples = await asyncio.to_thread(
+                decode_audio_bytes,
+                audio_bytes,
+                body.filename,
+                c.config.audio.target_sample_rate,
+            )
+            profile = await asyncio.to_thread(
+                c.speaker_manager.enroll_voiceprint,
+                body.display_name,
+                body.role,
+                samples,
+                c.config.audio.target_sample_rate,
+            )
+            return {
+                "ok": True,
+                "voiceprint": {
+                    "speaker_id": profile.speaker_id,
+                    "display_name": profile.display_name,
+                    "role": profile.role,
+                    "sample_count": profile.sample_count,
+                },
+                "voiced_ms": profile.anchor_duration_ms,
+            }
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"声纹导入失败: {exc}") from exc
 
     @router.delete("/voiceprints/{speaker_id}")
     async def delete_voiceprint(speaker_id: str, request: Request) -> dict:

@@ -75,7 +75,7 @@ class SpeakerConfig(BaseModel):
     sherpa_speaker_model: str = "models/3dspeaker_speech_eres2netv2_sv_zh-cn_16k-common.onnx"
     sherpa_num_threads: int = 1
     campp_model: str = "iic/speech_campplus_sv_zh-cn_16k-common"
-    registry_match_threshold: float = 0.58
+    registry_match_threshold: float = 0.55
     cluster_match_threshold: float = 0.54
     pending_confirm_threshold: float = 0.42
     speaker_change_threshold: float = 0.45
@@ -101,7 +101,7 @@ class LLMConfig(BaseModel):
     active_profile: str = "openai_default"
     enable_incremental_summary: bool = True
     summary_interval_seconds: int = 90
-    summary_min_new_turns: int = 4
+    summary_min_new_turns: int = 12
     summary_detail_level: Literal["compact", "standard", "detailed", "exhaustive"] = "detailed"
     incremental_overlap_turns: int = 4
     incremental_context_max_chars: int = 3000

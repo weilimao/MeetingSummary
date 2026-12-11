@@ -39,9 +39,9 @@ sequenceDiagram
     User->>Shell: 打开「关于」页签检查/下载更新
     Shell->>Shell: update.Manager 查询 GitHub Releases (weilimao/MeetingSummary) 并流式缓存至 %LOCALAPPDATA%
     User->>Shell: 点击「立即安装」
-    Shell->>Shell: SHA256 校验通过后 ShellExecuteW("runas", "/S") 拉起 NSIS
+    Shell->>Shell: SHA256 校验通过后 ShellExecuteW("runas", "/S /D=<当前安装目录>") 拉起 NSIS
     Shell->>Lock: 触发 QuitApp() 优雅停机 Sidecar
-    Lock-->>User: NSIS 清理旧 backend 覆盖安装并自动重启新版
+    Lock-->>User: NSIS .onInit 定位历史安装目录（或 /D=）覆盖安装并从原位置自启新版
     User->>Lock: 托盘点击「退出程序」
     Lock->>Sidecar: POST /api/system/shutdown (X-Shutdown-Token)
     Sidecar-->>Lock: AppContainer.shutdown() 落盘收口并退出
@@ -82,6 +82,11 @@ sequenceDiagram
 - **业务功能概述**: 修正 .gitignore 跟踪 build/txhy-server.spec 与 build/installer.nsi，新增 .github/workflows/build.yml、release-notes.md 与 scripts/extract_release_notes.ps1 支持 v* Tag 自动构建 Windows 安装包并发布 GitHub Release；新增 desktop/version.go 与 desktop/internal/update 包（系统代理、语义版本对比、%LOCALAPPDATA% 缓存与 SHA256 校验、ShellExecuteW runas /S 静默安装），通过 windowctl.Server.Mount 暴露受 X-Desktop-Token 保护的 /api/app/info、/api/app/open-url 与 /api/update/* 接口；installer.nsi 增加锁等待、清理旧 backend 与静默升级自启逻辑，sidecar 向后端注入 TXHY_APP_VERSION。
 - **核心入口/代码关联**: `.github/workflows/build.yml, .gitignore, release-notes.md, scripts/extract_release_notes.ps1, scripts/build_desktop.ps1, build/installer.nsi, build/txhy-server.spec, desktop/version.go, desktop/update_wiring.go, desktop/main.go, desktop/app.go, desktop/internal/update/, desktop/internal/windowctl/server.go, desktop/internal/sidecar/manager.go`
 
+### 安装与静默更新自动定位历史安装目录
+- **实现时间**: 2026-12-11
+- **业务功能概述**: 修复 `build/installer.nsi` 在 `.onInit` 先执行 `SetRegView 64` 后从 64 位（及 32 位兼容）HKLM 卸载注册表读取 `InstallLocation`/`UninstallString` 回填 `$INSTDIR` 并尊重命令行 `/D=`，在静默升级重启前重置 `SetOutPath "$INSTDIR"`；`desktop/internal/update/installer_windows.go` 新增 `resolveInstallArgs` 在检测到同级 `uninstall.exe` 时自动附带 `/S /D=<当前安装目录>`，确保手动覆写安装与应用内更新重启均落盘并启动于原选择目录；补充 Go/Python 单元测试。
+- **核心入口/代码关联**: `build/installer.nsi, desktop/internal/update/installer_windows.go, desktop/internal/update/installer_windows_test.go, tests/unit/test_desktop_paths_and_cli.py`
+
 <!-- FEATURE_LIST_END -->
 
 ---
@@ -96,8 +101,8 @@ sequenceDiagram
 | 后端 CLI 与优雅停机 | `build_arg_parser`, `main`, `graceful_shutdown` (`POST /api/system/shutdown`) | `main.py`, `src/api/server.py` | 支持 `--host`/`--port`/`--mcp-stdio` 子命令、无黑窗日志重定向及受 `TXHY_SHUTDOWN_TOKEN` 校验的优雅停机 |
 | 桌面壳与进程守护 | `App` (`OpenDataDir`, `SelectDataDirectory`, `GetDesktopBridge`, `OpenExternalURL`), `sidecar.Manager`, `tray.SetupTray`, `singleinstance.TryLock` | `desktop/main.go`, `desktop/app.go`, `desktop/internal/` | Wails v2 WebView2 窗口（类名 `TXHYMeetingSummaryWindow`）、Named Mutex 单实例激活、系统托盘读取 `data_location.json` 打开当前存储目录、启动页 hash 传递控制凭据、向 Sidecar 注入 `TXHY_APP_VERSION` 及 JobObject 子进程清理 |
 | 浮窗控制与防截屏 | `windowctl.Controller`, `windowctl.WindowController`, `windowctl.CaptureGuard`, `windowctl.Server` (`Mount`) | `desktop/internal/windowctl/` | 127.0.0.1 回环 HTTP 服务（`X-Desktop-Token` + Origin 校验）、`Mount` 扩展路由挂载、保存/恢复窗口几何与置顶、Win10 2004+ `SetWindowDisplayAffinity(0x11)` 屏幕共享隐藏与读回校验 |
-| 自动更新与版本流水线 | `resolveAppVersion`, `update.Manager`, `update.GitHubSource`, `update.ShellInstaller`, `update.Routes`, `update.OpenURLHandler`, `.github/workflows/build.yml`, `extract_release_notes.ps1` | `desktop/version.go`, `desktop/update_wiring.go`, `desktop/internal/update/`, `.github/workflows/build.yml`, `scripts/extract_release_notes.ps1`, `release-notes.md` | Tag `v*` 自动在 `windows-latest` 打包并发布 GitHub Release；支持 Windows 系统代理、GitHub 最新版本检查、`%LOCALAPPDATA%` 缓存与 SHA256 校验、`/S` 静默升级与自启及白名单外链打开 |
-| 打包构建流水线 | `txhy-server.spec`, `installer.nsi`, `build_desktop.ps1`, `build_desktop.bat` | `build/txhy-server.spec`, `build/installer.nsi`, `scripts/build_desktop.ps1`, `build_desktop.bat`（项目根目录） | PyInstaller `--onedir` 冻结（内置 `release-notes.md`，排除 `models/`、`data/`、`config.yaml`）+ Wails (`-ldflags` 注入版本) + NSIS 静默自启安装包构建；根目录 `build_desktop.bat` 双击入口 |
+| 自动更新与版本流水线 | `resolveAppVersion`, `update.Manager`, `update.GitHubSource`, `update.ShellInstaller`, `update.Routes`, `update.OpenURLHandler`, `.github/workflows/build.yml`, `extract_release_notes.ps1` | `desktop/version.go`, `desktop/update_wiring.go`, `desktop/internal/update/`, `.github/workflows/build.yml`, `scripts/extract_release_notes.ps1`, `release-notes.md` | Tag `v*` 自动在 `windows-latest` 打包并发布 GitHub Release；支持 Windows 系统代理、GitHub 最新版本检查、`%LOCALAPPDATA%` 缓存与 SHA256 校验、附带当前安装目录 `/S /D=<dir>` 静默升级与自启及白名单外链打开 |
+| 打包构建流水线 | `txhy-server.spec`, `installer.nsi`, `build_desktop.ps1`, `build_desktop.bat` | `build/txhy-server.spec`, `build/installer.nsi`, `scripts/build_desktop.ps1`, `build_desktop.bat`（项目根目录） | PyInstaller `--onedir` 冻结（内置 `release-notes.md`，排除 `models/`、`data/`、`config.yaml`）+ Wails (`-ldflags` 注入版本) + NSIS 安装包构建（`.onInit` 切 `SetRegView 64` 自动回读历史 `InstallLocation`/`UninstallString` 并支持 `/D=` 与原位置静默重启）；根目录 `build_desktop.bat` 双击入口 |
 <!-- SYMBOL_TABLE_END -->
 
 ---
@@ -118,6 +123,7 @@ sequenceDiagram
 ## 6. 模块变更历史 (Change History)
 
 <!-- MODULE_CHANGELOG_START -->
+- `2026-12-11`: 实现业务功能点【安装与静默更新自动定位历史安装目录】。
 - `2026-12-10`: 实现业务功能点【GitHub Actions 自动发布与桌面端应用内静默更新】。
 - `2026-12-10`: 实现业务功能点【双击打包入口 build_desktop.bat】。
 - `2026-12-10`: 实现业务功能点【快捷浮窗窗口控制与屏幕共享隐藏】。

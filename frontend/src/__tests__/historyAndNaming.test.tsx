@@ -221,4 +221,96 @@ describe("HistoryPanel filtering and live meeting.title_updated sync", () => {
     expect(screen.getByText("高内聚架构重构方案评审")).toBeInTheDocument();
     expect(screen.queryByText("空录音测试")).not.toBeInTheDocument();
   }, 20000);
+
+  it("clears auto-naming indicator on meeting.auto_naming_finished WS event", async () => {
+    render(<App />);
+
+    fireEvent.click(await screen.findByRole("button", { name: /开始监听/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /停止监听/ }));
+
+    expect(
+      await screen.findByText(/正在由 AI 总结生成会议名称/),
+    ).toBeInTheDocument();
+
+    expect(wsInstance).not.toBeNull();
+    wsInstance?.onmessage?.({
+      data: JSON.stringify({
+        topic: "meeting.auto_naming_finished",
+        payload: {
+          meeting_id: "mtg_1",
+          status: "failed",
+          reason: "error",
+        },
+      }),
+    });
+
+    await waitFor(() => {
+      expect(screen.queryByText(/正在由 AI 总结生成会议名称/)).not.toBeInTheDocument();
+      expect(screen.getByText(/已保存「会议 2026-12-09 18:00」/)).toBeInTheDocument();
+    });
+  }, 20000);
+
+  it("does not revert saveBanner to autoNaming when title updates while stop post-load is pending", async () => {
+    let resolveDetailAfterStop: ((res: Response) => void) | null = null;
+    const baseFetch = globalThis.fetch as ReturnType<typeof vi.fn>;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = String(input);
+        const method = init?.method || "GET";
+        if (url.includes("/api/meetings/mtg_1") && method === "GET" && !resolveDetailAfterStop) {
+          // Delay post-stop getDetail so WS meeting.title_updated arrives mid-flight.
+          return await new Promise<Response>((resolve) => {
+            resolveDetailAfterStop = resolve;
+          });
+        }
+        return baseFetch(input, init);
+      }),
+    );
+
+    render(<App />);
+    fireEvent.click(await screen.findByRole("button", { name: /开始监听/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /停止监听/ }));
+
+    await waitFor(() => {
+      expect(resolveDetailAfterStop).not.toBeNull();
+    });
+
+    wsInstance?.onmessage?.({
+      data: JSON.stringify({
+        topic: "meeting.title_updated",
+        payload: {
+          meeting_id: "mtg_1",
+          title: "极速命名竞态保护测试会",
+          source: "ai_auto",
+        },
+      }),
+    });
+
+    resolveDetailAfterStop!(
+      new Response(
+        JSON.stringify({
+          meeting: {
+            meeting_id: "mtg_1",
+            title: "极速命名竞态保护测试会",
+            status: "ended",
+            is_actually_running: false,
+            started_at: "2026-12-09T10:00:00Z",
+            ended_at: "2026-12-09T10:25:00Z",
+          },
+          is_actually_running: false,
+          turns: [],
+          summaries: [],
+          latest_final_summary: null,
+          latest_incremental_summary: null,
+        }),
+        { status: 200 },
+      ),
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText(/已保存「极速命名竞态保护测试会」/)).toBeInTheDocument();
+      expect(screen.queryByText(/正在由 AI 总结生成会议名称/)).not.toBeInTheDocument();
+    });
+  }, 20000);
 });

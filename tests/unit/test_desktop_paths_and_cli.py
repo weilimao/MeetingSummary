@@ -128,3 +128,26 @@ def test_main_arg_parser_flags() -> None:
     assert args.host == "127.0.0.1"
     assert args.port == 9988
     assert args.mcp_stdio is True
+
+
+def test_installer_nsi_preserves_previous_install_dir() -> None:
+    nsi_path = Path(__file__).resolve().parents[2] / "build" / "installer.nsi"
+    content = nsi_path.read_text(encoding="utf-8")
+
+    assert '!include "FileFunc.nsh"' in content
+    on_init_start = content.index("Function .onInit")
+    on_init_end = content.index("FunctionEnd", on_init_start)
+    on_init_body = content[on_init_start:on_init_end]
+
+    # Must switch to 64-bit registry view before reading InstallLocation / UninstallString
+    assert "SetRegView 64" in on_init_body
+    assert on_init_body.index("SetRegView 64") < on_init_body.index('ReadRegStr $0 HKLM "${UNINST_REG_KEY}" "InstallLocation"')
+    assert '${GetOptions} $0 "/D=" $1' in on_init_body
+    assert 'ReadRegStr $1 HKLM "${UNINST_REG_KEY}" "UninstallString"' in on_init_body
+    assert "StrCpy $INSTDIR $0" in on_init_body
+
+    # Silent upgrade restart must run from $INSTDIR rather than $INSTDIR\backend
+    silent_block_idx = content.index("${If} ${Silent}\n    Exec")
+    set_out_idx = content.rindex('SetOutPath "$INSTDIR"', 0, silent_block_idx)
+    assert set_out_idx < silent_block_idx
+    assert 'Exec \'"$INSTDIR\\${PRODUCT_EXE}"\'' in content

@@ -47,6 +47,7 @@ class SpeechSegment:
     start_ms: int
     end_ms: int
     speech_gated: bool = False
+    voiced_samples: Optional[np.ndarray] = None
 
     @property
     def duration_ms(self) -> int:

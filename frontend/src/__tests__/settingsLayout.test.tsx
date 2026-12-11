@@ -1,8 +1,9 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { HardwareAsrCard } from "../components/settings/HardwareAsrCard";
-import { VoiceprintCard } from "../components/settings/VoiceprintCard";
-import type { RegisteredVoiceprint } from "../types/config";
+import { LlmSettingsCard } from "../components/settings/LlmSettingsCard";
+import { VOICEPRINT_READING_SCRIPTS, VoiceprintCard } from "../components/settings/VoiceprintCard";
+import type { AppConfigPayload, RegisteredVoiceprint } from "../types/config";
 
 describe("Settings layout cards", () => {
   afterEach(() => {
@@ -11,7 +12,7 @@ describe("Settings layout cards", () => {
   });
 
   describe("VoiceprintCard", () => {
-    it("renders three sections and compact empty state when no voiceprints registered", () => {
+    it("renders three sections, reading script prompt, and compact empty state", () => {
       render(
         <VoiceprintCard
           config={null}
@@ -24,15 +25,59 @@ describe("Settings layout cards", () => {
 
       expect(screen.getByText("已注册团队声纹库与多人分离")).toBeInTheDocument();
       expect(screen.getByText("多人分离设置")).toBeInTheDocument();
+      expect(screen.getByText("声纹库匹配灵敏度")).toBeInTheDocument();
       expect(screen.getByText("录入新声纹")).toBeInTheDocument();
+      expect(screen.getByText(VOICEPRINT_READING_SCRIPTS[0])).toBeInTheDocument();
       expect(screen.getByText("已注册声纹")).toBeInTheDocument();
       expect(screen.getByText("（0）")).toBeInTheDocument();
       expect(screen.getByText("暂无已注册声纹")).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole("button", { name: /换一句/ }));
+      expect(screen.getByText(VOICEPRINT_READING_SCRIPTS[1])).toBeInTheDocument();
     });
 
-    it("shows registered voiceprints count, tags, and deletes by speaker_id", async () => {
+    it("shows legacy high registry threshold warning and switches to 0.55 on click", async () => {
+      const onUpdateSpeakerSettings = vi.fn().mockResolvedValue(undefined);
+      const legacyConfig = {
+        speaker: {
+          enabled: true,
+          local_multi_speaker: true,
+          cluster_match_threshold: 0.54,
+          enable_speaker_split: true,
+          sherpa_num_threads: 1,
+          max_embedding_duration_ms: 3500,
+          local_user_name: "我",
+          local_user_role: "本地参会人",
+          registry_match_threshold: 0.72,
+        },
+      } as unknown as AppConfigPayload;
+
+      render(
+        <VoiceprintCard
+          config={legacyConfig}
+          voiceprints={[]}
+          onUpdateSpeakerSettings={onUpdateSpeakerSettings}
+          onEnrollVoiceprint={vi.fn()}
+          onDeleteVoiceprint={vi.fn().mockResolvedValue(undefined)}
+        />,
+      );
+
+      expect(screen.getByText(/当前声纹库匹配阈值为 0.72/)).toBeInTheDocument();
+      fireEvent.click(screen.getByRole("button", { name: /切至推荐 0.55/ }));
+
+      await waitFor(() => {
+        expect(onUpdateSpeakerSettings).toHaveBeenCalledWith({
+          local_multi_speaker: true,
+          enable_speaker_split: true,
+          cluster_match_threshold: 0.54,
+          registry_match_threshold: 0.55,
+        });
+      });
+    });
+
+    it("shows registered voiceprints count, tags, sample badge, and deletes by speaker_id", async () => {
       const voiceprints: RegisteredVoiceprint[] = [
-        { speaker_id: "spk_001", display_name: "张三", role: "架构师", sample_count: 1 },
+        { speaker_id: "spk_001", display_name: "张三", role: "架构师", sample_count: 2 },
         { speaker_id: "spk_002", display_name: "李四", role: "产品", sample_count: 1 },
       ];
       const onDeleteVoiceprint = vi.fn().mockResolvedValue(undefined);
@@ -48,7 +93,7 @@ describe("Settings layout cards", () => {
       );
 
       expect(screen.getByText("（2）")).toBeInTheDocument();
-      expect(screen.getByText("张三 (架构师)")).toBeInTheDocument();
+      expect(screen.getByText("张三 (架构师) · 2样本")).toBeInTheDocument();
       expect(screen.getByText("李四 (产品)")).toBeInTheDocument();
 
       const closeIcons = container.querySelectorAll(".ant-tag-close-icon");
@@ -60,23 +105,44 @@ describe("Settings layout cards", () => {
       });
     });
 
-    it("shows validation hint and skips API call when enrolling with empty name", async () => {
+    it("shows validation hint when enrolling or importing with empty name, and triggers audio import", async () => {
       const onEnrollVoiceprint = vi.fn();
+      const onImportVoiceprint = vi.fn().mockResolvedValue({
+        ok: true,
+        voiceprint: { speaker_id: "vp_1", display_name: "大哥", role: "研发", sample_count: 1 },
+        voiced_ms: 3200,
+      });
 
-      render(
+      const { container } = render(
         <VoiceprintCard
           config={null}
           voiceprints={[]}
           onUpdateSpeakerSettings={vi.fn().mockResolvedValue(undefined)}
           onEnrollVoiceprint={onEnrollVoiceprint}
+          onImportVoiceprint={onImportVoiceprint}
           onDeleteVoiceprint={vi.fn().mockResolvedValue(undefined)}
         />,
       );
 
-      fireEvent.click(screen.getByRole("button", { name: /录制 3 秒声纹入库/ }));
-
+      fireEvent.click(screen.getByRole("button", { name: /录制 4 秒声纹入库/ }));
       expect(await screen.findByText("请先输入姓名再录制声纹。")).toBeInTheDocument();
       expect(onEnrollVoiceprint).not.toHaveBeenCalled();
+
+      fireEvent.click(screen.getByRole("button", { name: /导入音频识别声纹/ }));
+      expect(await screen.findByText("请先输入姓名再导入音频识别声纹。")).toBeInTheDocument();
+      expect(onImportVoiceprint).not.toHaveBeenCalled();
+
+      fireEvent.change(screen.getByPlaceholderText("姓名（如：张三）"), { target: { value: "大哥" } });
+      fireEvent.change(screen.getByPlaceholderText("角色（如：技术负责人）"), { target: { value: "研发" } });
+
+      const fileInput = container.querySelector('input[type="file"]') as HTMLInputElement;
+      const sampleFile = new File([new Uint8Array(64)], "boss.wav", { type: "audio/wav" });
+      fireEvent.change(fileInput, { target: { files: [sampleFile] } });
+
+      await waitFor(() => {
+        expect(onImportVoiceprint).toHaveBeenCalledWith("大哥", "研发", sampleFile);
+      });
+      expect(await screen.findByText(/导入成功：大哥 \(研发\)，有效人声 3\.2 秒/)).toBeInTheDocument();
     });
   });
 
@@ -113,6 +179,63 @@ describe("Settings layout cards", () => {
           hotwords: "",
         });
       });
+    });
+  });
+
+  describe("LlmSettingsCard incremental trigger settings", () => {
+    it("displays default 12 turns / 90s and saves updated incremental trigger settings", async () => {
+      const onSaveIncrementalSettings = vi.fn().mockResolvedValue(undefined);
+      const mockCfg = {
+        llm: {
+          active_profile: "openai_default",
+          summary_interval_seconds: 90,
+          summary_min_new_turns: 12,
+          summary_detail_level: "detailed",
+          detail_level_presets: [],
+          profiles: {
+            openai_default: {
+              provider: "openai",
+              base_url: "https://api.openai.com/v1",
+              model: "gpt-4o-mini",
+              temperature: 0.2,
+              max_tokens: 4096,
+              has_api_key: true,
+              api_key_masked: "sk-1...abcd",
+            },
+          },
+        },
+      } as unknown as AppConfigPayload;
+
+      render(
+        <LlmSettingsCard
+          config={mockCfg}
+          summaryDetailLevel="detailed"
+          onSaveLlm={vi.fn().mockResolvedValue(undefined)}
+          onSaveIncrementalSettings={onSaveIncrementalSettings}
+          onTestLlm={vi.fn()}
+          onRevealLlmKey={vi.fn()}
+        />,
+      );
+
+      expect(screen.getByText("实时增量纪要触发策略")).toBeInTheDocument();
+      const minTurnsInput = screen.getByRole("spinbutton", { name: "最低新增发言条数" });
+      const intervalInput = screen.getByRole("spinbutton", { name: "最小触发间隔" });
+      expect(minTurnsInput).toHaveValue("12");
+      expect(intervalInput).toHaveValue("90");
+
+      fireEvent.change(minTurnsInput, { target: { value: "20" } });
+      fireEvent.change(intervalInput, { target: { value: "150" } });
+      fireEvent.click(screen.getByRole("button", { name: /保存触发策略/ }));
+
+      await waitFor(() => {
+        expect(onSaveIncrementalSettings).toHaveBeenCalledWith({
+          summary_interval_seconds: 150,
+          summary_min_new_turns: 20,
+        });
+      });
+      expect(
+        await screen.findByText("已生效：满 20 条且间隔 150 秒时自动生成增量纪要"),
+      ).toBeInTheDocument();
     });
   });
 });

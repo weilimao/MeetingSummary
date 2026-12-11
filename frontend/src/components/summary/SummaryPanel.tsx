@@ -26,7 +26,13 @@ interface SummaryPanelProps {
   isSummarizing: boolean;
   enableIncrementalSummary?: boolean;
   incrementalSwitching?: boolean;
+  summaryIntervalSeconds?: number;
+  summaryMinNewTurns?: number;
   onToggleIncrementalSummary?: (enabled: boolean) => void;
+  onSaveIncrementalSettings?: (payload: {
+    summary_interval_seconds: number;
+    summary_min_new_turns: number;
+  }) => Promise<unknown>;
   summaries: { final: MeetingSummary | null; incremental: MeetingSummary | null };
   activeSummaryTab: SummaryKind;
   onChangeSummaryTab: (kind: SummaryKind) => void;
@@ -71,7 +77,10 @@ export function SummaryPanel(props: SummaryPanelProps) {
     isSummarizing,
     enableIncrementalSummary = true,
     incrementalSwitching = false,
+    summaryIntervalSeconds,
+    summaryMinNewTurns,
     onToggleIncrementalSummary = () => {},
+    onSaveIncrementalSettings,
     summaries,
     activeSummaryTab,
     onChangeSummaryTab,
@@ -147,7 +156,10 @@ export function SummaryPanel(props: SummaryPanelProps) {
         isSummarizing={isSummarizing}
         enableIncrementalSummary={enableIncrementalSummary}
         incrementalSwitching={incrementalSwitching}
+        summaryIntervalSeconds={summaryIntervalSeconds}
+        summaryMinNewTurns={summaryMinNewTurns}
         onToggleIncrementalSummary={onToggleIncrementalSummary}
+        onSaveIncrementalSettings={onSaveIncrementalSettings}
         detailLevel={detailLevel}
         detailPresets={detailPresets}
         onChangeDetailLevel={onChangeDetailLevel}

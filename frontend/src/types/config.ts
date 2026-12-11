@@ -145,6 +145,7 @@ export interface AppConfigPayload {
     active_profile: string;
     enable_incremental_summary?: boolean;
     summary_interval_seconds: number;
+    summary_min_new_turns?: number;
     summary_detail_level: DetailLevel;
     detail_level_presets: DetailLevelPreset[];
     profiles: Record<string, LLMProfileView>;
@@ -170,6 +171,12 @@ export interface RegisteredVoiceprint {
   display_name: string;
   role: string;
   sample_count: number;
+}
+
+export interface VoiceprintEnrollResult {
+  ok: boolean;
+  voiceprint: RegisteredVoiceprint;
+  voiced_ms?: number;
 }
 
 export interface McpToolSummary {

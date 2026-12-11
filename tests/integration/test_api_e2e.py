@@ -905,3 +905,117 @@ def test_qa_followup_context_endpoints(tmp_path: Path) -> None:
             },
         )
         assert bad_resp.status_code == 422
+
+
+def test_ws_auto_naming_events(tmp_path: Path) -> None:
+    """Verify /ws/events forwards meeting.title_updated and meeting.auto_naming_finished."""
+    import asyncio
+
+    class _SwitchableTitleLLM:
+        def __init__(self) -> None:
+            self.fail_title = False
+
+        @property
+        def provider_name(self) -> str:
+            return "openai"
+
+        @property
+        def model_name(self) -> str:
+            return "mock-ws-title-llm"
+
+        async def complete(self, system_prompt: str, user_prompt: str) -> str:
+            if "生成本次会议的核心主题名称" in user_prompt or "生成本次会议的核心主题名称" in system_prompt:
+                if self.fail_title:
+                    raise RuntimeError("simulated title gateway error")
+                await asyncio.sleep(0.05)
+                return "主题：WebSocket 实时命名链路验证会"
+            return "- 增量纪要内容"
+
+        async def stream_complete(self, system_prompt: str, user_prompt: str) -> AsyncIterator[str]:
+            yield "ok"
+
+    llm = _SwitchableTitleLLM()
+    cfg = AppConfig(
+        storage=StorageConfig(
+            db_path=str(tmp_path / "ws_naming_e2e.db"),
+            export_dir=str(tmp_path / "exports"),
+        ),
+        audio=AudioConfig(
+            vad_min_speech_ms=200,
+            vad_silence_ms=200,
+            vad_energy_threshold=0.01,
+        ),
+        asr=ASRConfig(enable_speech_gate=False),
+        speaker=SpeakerConfig(enabled=False),
+        llm=LLMConfig(
+            active_profile="openai_default",
+            profiles={"openai_default": LLMProfileConfig(api_key="sk-mock")},
+        ),
+    )
+    fake_audio = _FakeAudioSource()
+    container = AppContainer.create(
+        config=cfg,
+        config_path=tmp_path / "config.yaml",
+        audio_source=fake_audio,
+        asr_engine=_FakeASREngine(),
+        llm_provider=llm,
+        speech_gate=SileroSpeechGate("unused.onnx", enabled=False),
+    )
+    app = create_app(container=container)
+
+    def _next_matching_event(ws, expected_topic: str, target_meeting_id: str) -> dict:
+        for _ in range(30):
+            evt = ws.receive_json()
+            if (
+                evt.get("topic") == expected_topic
+                and evt.get("payload", {}).get("meeting_id") == target_meeting_id
+            ):
+                return evt
+        raise AssertionError(f"Did not receive {expected_topic} for {target_meeting_id}")
+
+    with TestClient(app) as client:
+        with client.websocket_connect("/ws/events") as ws:
+            # 1. Success path -> /ws/events receives meeting.title_updated (source=ai_auto)
+            start_resp = client.post("/api/meetings/start", json={})
+            assert start_resp.status_code == 200
+            meeting_id = start_resp.json()["meeting"]["meeting_id"]
+
+            assert fake_audio.callback is not None
+            fake_audio.callback(_voiced_chunk(AudioChannel.REMOTE_LOOPBACK, 0.9, 0))
+            fake_audio.callback(_voiced_chunk(AudioChannel.REMOTE_LOOPBACK, 0.9, 200))
+            fake_audio.callback(_silence_chunk(AudioChannel.REMOTE_LOOPBACK, 400))
+
+            stop_resp = client.post("/api/meetings/stop", json={})
+            assert stop_resp.status_code == 200
+            assert stop_resp.json()["auto_naming_scheduled"] is True
+
+            title_evt = _next_matching_event(ws, "meeting.title_updated", meeting_id)
+            assert title_evt["payload"]["title"] == "WebSocket 实时命名链路验证会"
+            assert title_evt["payload"]["source"] == "ai_auto"
+
+            # 2. Manual rename -> /ws/events receives meeting.title_updated (source=manual)
+            rename_resp = client.put(
+                f"/api/meetings/{meeting_id}/title",
+                json={"title": "人工改名验证会"},
+            )
+            assert rename_resp.status_code == 200
+            manual_evt = _next_matching_event(ws, "meeting.title_updated", meeting_id)
+            assert manual_evt["payload"]["title"] == "人工改名验证会"
+            assert manual_evt["payload"]["source"] == "manual"
+
+            # 3. Failure path -> /ws/events receives meeting.auto_naming_finished
+            llm.fail_title = True
+            fail_start = client.post("/api/meetings/start", json={})
+            assert fail_start.status_code == 200
+            fail_meeting_id = fail_start.json()["meeting"]["meeting_id"]
+
+            fake_audio.callback(_voiced_chunk(AudioChannel.LOCAL_MIC, 0.9, 600))
+            fake_audio.callback(_silence_chunk(AudioChannel.LOCAL_MIC, 800))
+
+            fail_stop = client.post("/api/meetings/stop", json={})
+            assert fail_stop.status_code == 200
+            assert fail_stop.json()["auto_naming_scheduled"] is True
+
+            finished_evt = _next_matching_event(ws, "meeting.auto_naming_finished", fail_meeting_id)
+            assert finished_evt["payload"]["status"] == "failed"
+            assert finished_evt["payload"]["reason"] == "error"

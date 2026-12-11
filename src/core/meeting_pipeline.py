@@ -482,8 +482,6 @@ class MeetingPipeline:
             )
 
     async def _auto_summary_loop(self, meeting_id: str) -> None:
-        interval = max(15, self._config.llm.summary_interval_seconds)
-        min_turns = max(1, self._config.llm.summary_min_new_turns)
         try:
             while True:
                 await asyncio.sleep(5)
@@ -491,6 +489,8 @@ class MeetingPipeline:
                     break
                 if not self._config.llm.enable_incremental_summary:
                     continue
+                interval = max(15, self._config.llm.summary_interval_seconds)
+                min_turns = max(1, self._config.llm.summary_min_new_turns)
                 elapsed = time.monotonic() - self._last_summary_time
                 if elapsed < interval or self._turns_since_last_summary < min_turns:
                     continue

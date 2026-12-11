@@ -21,6 +21,12 @@ export interface MeetingTitleUpdatedPayload {
   source?: string;
 }
 
+export interface MeetingAutoNamingFinishedPayload {
+  meeting_id: string;
+  status: "skipped" | "failed" | "updated";
+  reason?: string;
+}
+
 export interface AudioLevelPayload {
   meeting_id: string;
   local_rms: number;
@@ -67,6 +73,7 @@ export type WsDomainEvent =
   | { topic: "summary.updated"; payload: MeetingSummary; timestamp?: string }
   | { topic: "meeting.status"; payload: MeetingStatusPayload; timestamp?: string }
   | { topic: "meeting.title_updated"; payload: MeetingTitleUpdatedPayload; timestamp?: string }
+  | { topic: "meeting.auto_naming_finished"; payload: MeetingAutoNamingFinishedPayload; timestamp?: string }
   | { topic: "audio.level"; payload: AudioLevelPayload; timestamp?: string }
   | { topic: "audio.channels"; payload: AudioChannelsPayload; timestamp?: string }
   | { topic: "pipeline.error"; payload: PipelineErrorPayload; timestamp?: string }

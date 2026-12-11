@@ -11,6 +11,7 @@ import type {
   RegisteredVoiceprint,
   RuntimeMode,
   StorageLocationUpdateResult,
+  VoiceprintEnrollResult,
 } from "../types/config";
 import type { AudioDevicesInfo, DetailLevel } from "../types/meeting";
 
@@ -46,10 +47,14 @@ export const configApi = {
   updateSummaryConfig(payload: {
     summary_detail_level?: DetailLevel;
     enable_incremental_summary?: boolean;
+    summary_interval_seconds?: number;
+    summary_min_new_turns?: number;
   }): Promise<{
     ok: boolean;
     summary_detail_level: DetailLevel;
     enable_incremental_summary: boolean;
+    summary_interval_seconds: number;
+    summary_min_new_turns: number;
   }> {
     return apiJson("/api/config/summary", {
       method: "PUT",
@@ -61,6 +66,8 @@ export const configApi = {
     ok: boolean;
     summary_detail_level: DetailLevel;
     enable_incremental_summary?: boolean;
+    summary_interval_seconds?: number;
+    summary_min_new_turns?: number;
   }> {
     return configApi.updateSummaryConfig({ summary_detail_level: level });
   },
@@ -80,6 +87,7 @@ export const configApi = {
 
   updateSpeaker(payload: {
     local_multi_speaker?: boolean;
+    registry_match_threshold?: number;
     cluster_match_threshold?: number;
     enable_speaker_split?: boolean;
   }): Promise<{ ok: boolean }> {
@@ -155,8 +163,20 @@ export const configApi = {
     display_name: string;
     role: string;
     duration_seconds: number;
-  }): Promise<{ ok: boolean; voiceprint: RegisteredVoiceprint }> {
+  }): Promise<VoiceprintEnrollResult> {
     return apiJson("/api/config/voiceprints/enroll", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  importVoiceprint(payload: {
+    display_name: string;
+    role: string;
+    filename: string;
+    audio_base64: string;
+  }): Promise<VoiceprintEnrollResult> {
+    return apiJson("/api/config/voiceprints/import", {
       method: "POST",
       body: JSON.stringify(payload),
     });

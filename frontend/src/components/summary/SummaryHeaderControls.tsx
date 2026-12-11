@@ -1,9 +1,14 @@
-import { FileMarkdownOutlined, ThunderboltOutlined } from "@ant-design/icons";
-import { Button, Select, Space, Switch, Tooltip } from "antd";
+import { FileMarkdownOutlined, SettingOutlined, ThunderboltOutlined } from "@ant-design/icons";
+import { Button, Popover, Select, Space, Switch, Tooltip } from "antd";
 import { useEffect, useState } from "react";
 import type { DetailLevelPreset } from "../../types/config";
 import type { DetailLevel } from "../../types/meeting";
 import { ConfirmGenerateSummaryModal } from "../modals/ConfirmGenerateSummaryModal";
+import {
+  DEFAULT_INCREMENTAL_INTERVAL_SECONDS,
+  DEFAULT_INCREMENTAL_MIN_NEW_TURNS,
+  IncrementalTriggerFields,
+} from "../settings/IncrementalTriggerFields";
 
 const DEFAULT_DETAIL_OPTIONS: DetailLevelPreset[] = [
   { code: "compact", label: "篇幅：精简概览" },
@@ -20,7 +25,13 @@ interface SummaryHeaderControlsProps {
   isSummarizing: boolean;
   enableIncrementalSummary: boolean;
   incrementalSwitching: boolean;
+  summaryIntervalSeconds?: number;
+  summaryMinNewTurns?: number;
   onToggleIncrementalSummary: (enabled: boolean) => void;
+  onSaveIncrementalSettings?: (payload: {
+    summary_interval_seconds: number;
+    summary_min_new_turns: number;
+  }) => Promise<unknown>;
   detailLevel: DetailLevel;
   detailPresets: DetailLevelPreset[];
   onChangeDetailLevel: (level: DetailLevel) => void;
@@ -35,13 +46,17 @@ export function SummaryHeaderControls({
   isSummarizing,
   enableIncrementalSummary,
   incrementalSwitching,
+  summaryIntervalSeconds = DEFAULT_INCREMENTAL_INTERVAL_SECONDS,
+  summaryMinNewTurns = DEFAULT_INCREMENTAL_MIN_NEW_TURNS,
   onToggleIncrementalSummary,
+  onSaveIncrementalSettings,
   detailLevel,
   detailPresets,
   onChangeDetailLevel,
   onRunSummary,
 }: SummaryHeaderControlsProps) {
   const [confirmFinalOpen, setConfirmFinalOpen] = useState(false);
+  const [triggerPopoverOpen, setTriggerPopoverOpen] = useState(false);
 
   useEffect(() => {
     if (!hasMeeting || isSummarizing) {
@@ -82,7 +97,7 @@ export function SummaryHeaderControls({
         <Tooltip
           title={
             enableIncrementalSummary
-              ? "增量生成会议纪要已开启：会中定时与结束监听时自动增量生成，点击可关闭"
+              ? `增量生成会议纪要已开启：会中每满 ${summaryIntervalSeconds} 秒且新增满 ${summaryMinNewTurns} 条发言时自动增量生成（停止监听自动补全），点击可关闭`
               : "增量生成会议纪要已关闭：关闭后不再生成增量会议纪要，点击可开启"
           }
         >
@@ -99,6 +114,36 @@ export function SummaryHeaderControls({
             </span>
           </Space>
         </Tooltip>
+
+        {onSaveIncrementalSettings && (
+          <Popover
+            trigger="click"
+            placement="bottomLeft"
+            open={triggerPopoverOpen}
+            onOpenChange={setTriggerPopoverOpen}
+            title="实时增量触发策略"
+            content={
+              <IncrementalTriggerFields
+                compact
+                intervalSeconds={summaryIntervalSeconds}
+                minNewTurns={summaryMinNewTurns}
+                onSave={async (payload) => {
+                  await onSaveIncrementalSettings(payload);
+                }}
+                onSaved={() => setTriggerPopoverOpen(false)}
+              />
+            }
+          >
+            <Tooltip title={`增量触发条件：每满 ${summaryIntervalSeconds} 秒且新增 ${summaryMinNewTurns} 条`}>
+              <Button
+                size="small"
+                type="text"
+                icon={<SettingOutlined />}
+                aria-label="增量触发设置"
+              />
+            </Tooltip>
+          </Popover>
+        )}
 
         <Button
           type="primary"
