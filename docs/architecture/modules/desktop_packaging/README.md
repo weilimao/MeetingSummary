@@ -2,7 +2,7 @@
 
 > **所属业务域**: Desktop Packaging  
 > **维护状态**: 活跃维护 (Active)  
-> **最后更新日期**: 2026-12-10
+> **最后更新日期**: 2026-12-14
 
 ---
 
@@ -87,6 +87,16 @@ sequenceDiagram
 - **业务功能概述**: 修复 `build/installer.nsi` 在 `.onInit` 先执行 `SetRegView 64` 后从 64 位（及 32 位兼容）HKLM 卸载注册表读取 `InstallLocation`/`UninstallString` 回填 `$INSTDIR` 并尊重命令行 `/D=`，在静默升级重启前重置 `SetOutPath "$INSTDIR"`；`desktop/internal/update/installer_windows.go` 新增 `resolveInstallArgs` 在检测到同级 `uninstall.exe` 时自动附带 `/S /D=<当前安装目录>`，确保手动覆写安装与应用内更新重启均落盘并启动于原选择目录；补充 Go/Python 单元测试。
 - **核心入口/代码关联**: `build/installer.nsi, desktop/internal/update/installer_windows.go, desktop/internal/update/installer_windows_test.go, tests/unit/test_desktop_paths_and_cli.py`
 
+### macOS 跨平台桌面端与双通道音频兼容
+- **实现时间**: 2026-12-14
+- **业务功能概述**: 抽象 create_audio_source / list_audio_devices 跨平台音频采集工厂并新增 MacOSDualAudioSource（支持 macOS 14.2+ CoreAudio Process Tap 原生内录助手与 sounddevice + BlackHole 虚拟声卡双模采集）；paths.py 与 app.go 适配 ~/Library/Application Support 路径隔离与 Finder 目录打开；routes_config.py 新增 osascript 目录选择并隔离 CUDA 独显安装接口；desktop/ 补齐 Darwin 单实例 flock、菜单栏托盘、进程组清理、.app/Contents/Resources/backend 探测、CGo NSWindowSharingNone 防截屏及 Info.plist/entitlements.plist；新增 scripts/build_macos.sh、scripts/macos/txhy_audio_tap.swift 与 .github/workflows/build.yml macos-latest 自动打包发布任务。
+- **核心入口/代码关联**: `src/core/audio_capture.py, src/core/audio_capture_mac.py, src/shared/paths.py, desktop/app.go, desktop/main.go, desktop/internal/, scripts/build_macos.sh, .github/workflows/build.yml`
+
+### v0.2.0 版本元数据对齐与发布日志
+- **实现时间**: 2026-12-14
+- **业务功能概述**: 在 release-notes.md 顶部新增 ### v0.2.0 更新日志（macOS 桌面端、历史记录「告诉 AI」MCP 弹窗、模型列表动态获取与虚拟列表选择组件），同步更新 src/shared/version.py DEFAULT_APP_VERSION、desktop/wails.json productVersion 与 pyproject.toml version 为 0.2.0，并通过 extract_release_notes.ps1 预检验证 GitHub Release 正文提取。
+- **核心入口/代码关联**: `release-notes.md, src/shared/version.py, desktop/wails.json, pyproject.toml, .github/workflows/build.yml`
+
 <!-- FEATURE_LIST_END -->
 
 ---
@@ -96,13 +106,13 @@ sequenceDiagram
 | 分类 (Type) | 符号/类名 (Symbol / Class) | 代码路径 (Code Path) | 职责简述 (Role) |
 | :--- | :--- | :--- | :--- |
 <!-- SYMBOL_TABLE_START -->
-| 路径隔离与目录指针 | `is_frozen`, `get_bundle_root`, `get_data_root`, `load_custom_data_dir`, `save_custom_data_dir`, `to_portable_data_path`, `ensure_user_config_file` | `src/shared/paths.py`, `src/shared/config.py` | 分离只读资源目录（`_MEIPASS`）与可写用户目录，支持 `data_location.json` 自定义存储目录持久化及 `config.yaml` 相对路径还原 |
+| 路径隔离与目录指针 | `is_frozen`, `get_bundle_root`, `get_default_data_root`, `get_data_root`, `load_custom_data_dir`, `save_custom_data_dir`, `to_portable_data_path`, `ensure_user_config_file` | `src/shared/paths.py`, `src/shared/config.py` | 分离只读资源目录（`_MEIPASS`）与可写用户目录（Windows `%APPDATA%` / macOS `~/Library/Application Support`），支持 `data_location.json` 自定义存储目录持久化及 `config.yaml` 相对路径还原 |
 | 数据迁移与热切换 | `validate_target_directory`, `migrate_data_directory`, `AppContainer.rebuild_for_data_directory`, `SqliteStorageRepo.checkpoint`, `update_storage_location`, `browse_storage_directory` | `src/core/storage_migrator.py`, `src/api/container.py`, `src/adapters/sqlite_repo.py`, `src/api/routes_config.py` | 执行 SQLite WAL `checkpoint` 落盘后安全迁移 `config.yaml`、`data/` 与 `models/`，校验权限与父子目录冲突并保持 `EventBus` 原地热切换容器 |
 | 后端 CLI 与优雅停机 | `build_arg_parser`, `main`, `graceful_shutdown` (`POST /api/system/shutdown`) | `main.py`, `src/api/server.py` | 支持 `--host`/`--port`/`--mcp-stdio` 子命令、无黑窗日志重定向及受 `TXHY_SHUTDOWN_TOKEN` 校验的优雅停机 |
-| 桌面壳与进程守护 | `App` (`OpenDataDir`, `SelectDataDirectory`, `GetDesktopBridge`, `OpenExternalURL`), `sidecar.Manager`, `tray.SetupTray`, `singleinstance.TryLock` | `desktop/main.go`, `desktop/app.go`, `desktop/internal/` | Wails v2 WebView2 窗口（类名 `TXHYMeetingSummaryWindow`）、Named Mutex 单实例激活、系统托盘读取 `data_location.json` 打开当前存储目录、启动页 hash 传递控制凭据、向 Sidecar 注入 `TXHY_APP_VERSION` 及 JobObject 子进程清理 |
-| 浮窗控制与防截屏 | `windowctl.Controller`, `windowctl.WindowController`, `windowctl.CaptureGuard`, `windowctl.Server` (`Mount`) | `desktop/internal/windowctl/` | 127.0.0.1 回环 HTTP 服务（`X-Desktop-Token` + Origin 校验）、`Mount` 扩展路由挂载、保存/恢复窗口几何与置顶、Win10 2004+ `SetWindowDisplayAffinity(0x11)` 屏幕共享隐藏与读回校验 |
-| 自动更新与版本流水线 | `resolveAppVersion`, `update.Manager`, `update.GitHubSource`, `update.ShellInstaller`, `update.Routes`, `update.OpenURLHandler`, `.github/workflows/build.yml`, `extract_release_notes.ps1` | `desktop/version.go`, `desktop/update_wiring.go`, `desktop/internal/update/`, `.github/workflows/build.yml`, `scripts/extract_release_notes.ps1`, `release-notes.md` | Tag `v*` 自动在 `windows-latest` 打包并发布 GitHub Release；支持 Windows 系统代理、GitHub 最新版本检查、`%LOCALAPPDATA%` 缓存与 SHA256 校验、附带当前安装目录 `/S /D=<dir>` 静默升级与自启及白名单外链打开 |
-| 打包构建流水线 | `txhy-server.spec`, `installer.nsi`, `build_desktop.ps1`, `build_desktop.bat` | `build/txhy-server.spec`, `build/installer.nsi`, `scripts/build_desktop.ps1`, `build_desktop.bat`（项目根目录） | PyInstaller `--onedir` 冻结（内置 `release-notes.md`，排除 `models/`、`data/`、`config.yaml`）+ Wails (`-ldflags` 注入版本) + NSIS 安装包构建（`.onInit` 切 `SetRegView 64` 自动回读历史 `InstallLocation`/`UninstallString` 并支持 `/D=` 与原位置静默重启）；根目录 `build_desktop.bat` 双击入口 |
+| 桌面壳与进程守护 | `App` (`OpenDataDir`, `SelectDataDirectory`, `GetDesktopBridge`, `OpenExternalURL`), `sidecar.Manager` (`ResolveBackendExecutable`, `backendCandidatePaths`), `tray.SetupTray`, `singleinstance.TryLock` | `desktop/main.go`, `desktop/app.go`, `desktop/internal/` | Wails v2 桌面窗口（Windows WebView2 / macOS WKWebView）、单实例锁（Named Mutex / `flock`）、系统托盘、`.app/Contents/Resources/backend` 与 `backend\txhy-server.exe` 探测、Finder/Explorer 目录打开及进程组/JobObject 子进程清理 |
+| 浮窗控制与防截屏 | `windowctl.Controller`, `windowctl.WindowController`, `windowctl.CaptureGuard`, `windowctl.Server` (`Mount`) | `desktop/internal/windowctl/` | 127.0.0.1 回环 HTTP 服务（`X-Desktop-Token` + Origin 校验）、`Mount` 扩展路由挂载、保存/恢复窗口几何与置顶、Win10 2004+ `SetWindowDisplayAffinity(0x11)` 及 macOS CGo `NSWindow.sharingType=NSWindowSharingNone` 屏幕共享隐藏 |
+| 自动更新与版本流水线 | `resolveAppVersion`, `update.Manager`, `update.GitHubSource`, `SelectInstallerAsset`, `update.ShellInstaller`, `update.Routes`, `update.OpenURLHandler`, `.github/workflows/build.yml`, `extract_release_notes.ps1` | `desktop/version.go`, `desktop/update_wiring.go`, `desktop/internal/update/`, `.github/workflows/build.yml`, `scripts/extract_release_notes.ps1`, `release-notes.md` | Tag `v*` 自动在 `windows-latest` 与 `macos-latest` 打包并发布 GitHub Release；支持系统代理、GitHub 最新版本检查与按 OS/Arch 匹配 `.exe`/`.dmg`、Windows 静默升级与 macOS 手动下载指引 |
+| 打包构建流水线 | `txhy-server.spec`, `installer.nsi`, `build_desktop.ps1`, `build_desktop.bat`, `build_macos.sh`, `txhy_audio_tap.swift` | `build/txhy-server.spec`, `build/installer.nsi`, `scripts/build_desktop.ps1`, `build_desktop.bat`, `scripts/build_macos.sh`, `scripts/macos/txhy_audio_tap.swift`, `desktop/build/darwin/` | PyInstaller `--onedir` 冻结（按平台条件收集 `pyaudiowpatch`/`sounddevice`）+ Wails + Windows NSIS / macOS `.app` & `.dmg`（含 `Info.plist` 麦克风/系统音频权限声明与可选 CoreAudio Process Tap 助手） |
 <!-- SYMBOL_TABLE_END -->
 
 ---
@@ -123,6 +133,8 @@ sequenceDiagram
 ## 6. 模块变更历史 (Change History)
 
 <!-- MODULE_CHANGELOG_START -->
+- `2026-12-14`: 实现业务功能点【v0.2.0 版本元数据对齐与发布日志】。
+- `2026-12-14`: 实现业务功能点【macOS 跨平台桌面端与双通道音频兼容】。
 - `2026-12-11`: 实现业务功能点【安装与静默更新自动定位历史安装目录】。
 - `2026-12-10`: 实现业务功能点【GitHub Actions 自动发布与桌面端应用内静默更新】。
 - `2026-12-10`: 实现业务功能点【双击打包入口 build_desktop.bat】。

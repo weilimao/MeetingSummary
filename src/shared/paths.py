@@ -42,8 +42,14 @@ def get_default_data_root() -> Path:
     if bootstrap_override:
         return Path(bootstrap_override).expanduser().resolve()
     if is_frozen():
-        appdata = os.environ.get("APPDATA", "").strip()
-        base = Path(appdata) if appdata else (Path.home() / "AppData" / "Roaming")
+        if sys.platform == "darwin":
+            return Path.home() / "Library" / "Application Support" / APP_DATA_DIR_NAME
+        if sys.platform == "win32":
+            appdata = os.environ.get("APPDATA", "").strip()
+            base = Path(appdata) if appdata else (Path.home() / "AppData" / "Roaming")
+            return base / APP_DATA_DIR_NAME
+        xdg_config = os.environ.get("XDG_CONFIG_HOME", "").strip()
+        base = Path(xdg_config) if xdg_config else (Path.home() / ".config")
         return base / APP_DATA_DIR_NAME
     return get_source_root()
 

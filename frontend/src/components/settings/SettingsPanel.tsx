@@ -38,6 +38,12 @@ interface SettingsPanelProps {
     summary_min_new_turns: number;
   }) => Promise<unknown>;
   onTestLlm: () => Promise<{ ok: boolean; provider: string; model: string; reply: string }>;
+  onFetchLlmModels?: (payload: {
+    profile_name: string;
+    provider: LLMProviderName;
+    base_url: string;
+    api_key: string;
+  }) => Promise<{ ok: boolean; provider: string; models: string[]; count: number }>;
   onRevealLlmKey: (profileName: string) => Promise<{ profile_name: string; api_key: string }>;
   onSwitchRuntimeMode: (mode: RuntimeMode) => Promise<void>;
   onUpdatePowerThreads: (threads: number) => Promise<void>;
@@ -88,6 +94,7 @@ export function SettingsPanel(props: SettingsPanelProps) {
               onSaveLlm={props.onSaveLlm}
               onSaveIncrementalSettings={props.onSaveIncrementalSettings}
               onTestLlm={props.onTestLlm}
+              onFetchModels={props.onFetchLlmModels}
               onRevealLlmKey={props.onRevealLlmKey}
             />
 

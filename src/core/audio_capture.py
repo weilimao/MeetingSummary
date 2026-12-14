@@ -1,10 +1,11 @@
-"""Windows dual-channel audio capture (WASAPI loopback + microphone) normalized to 16kHz mono."""
+"""Cross-platform dual-channel audio capture factory and Windows WASAPI implementation."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 import logging
 from math import gcd
+import sys
 import threading
 import time
 from typing import Any, Callable, Optional
@@ -12,6 +13,7 @@ import numpy as np
 from scipy.signal import resample_poly
 
 from src.shared.config import AudioConfig
+from src.shared.interfaces import AudioSource
 from src.shared.models import AudioChannel, AudioChunk
 
 logger = logging.getLogger(__name__)
@@ -115,11 +117,36 @@ def list_wasapi_devices() -> list[AudioDeviceInfo]:
     return devices
 
 
+def list_audio_devices() -> list[AudioDeviceInfo]:
+    """Enumerate available input and loopback endpoints for the current operating system."""
+    if sys.platform == "darwin":
+        from src.core.audio_capture_mac import list_macos_devices
+
+        return list_macos_devices()
+    return list_wasapi_devices()
+
+
+def create_audio_source(config: AudioConfig) -> AudioSource:
+    """Create the platform-appropriate dual-channel AudioSource implementation."""
+    if sys.platform == "darwin":
+        from src.core.audio_capture_mac import MacOSDualAudioSource
+
+        return MacOSDualAudioSource(config)
+    return WindowsDualAudioSource(config)
+
+
 def record_default_mic_sample(
     duration_seconds: float = 3.0,
     target_sample_rate: int = 16000,
 ) -> np.ndarray:
-    """Record a short mono float32 sample from the default WASAPI microphone."""
+    """Record a short mono float32 sample from the default microphone."""
+    if sys.platform == "darwin":
+        from src.core.audio_capture_mac import record_macos_default_mic_sample
+
+        return record_macos_default_mic_sample(
+            duration_seconds=duration_seconds,
+            target_sample_rate=target_sample_rate,
+        )
     import pyaudiowpatch as pyaudio
 
     pa = pyaudio.PyAudio()

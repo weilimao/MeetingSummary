@@ -7,6 +7,7 @@ import logging
 from typing import AsyncIterator, Optional
 import httpx
 
+from src.adapters.llm_common import extract_model_ids, normalize_models_endpoint
 from src.shared.config import LLMProfileConfig
 
 logger = logging.getLogger(__name__)
@@ -81,6 +82,51 @@ class AnthropicLLMProvider:
             "stream": stream,
             "messages": normalized_messages,
         }
+
+    async def list_models(self) -> list[str]:
+        """Fetch available model IDs from an Anthropic-compatible /models endpoint."""
+        url = normalize_models_endpoint(self._profile.base_url, strip_suffix="/messages")
+        headers: dict[str, str] = {
+            "anthropic-version": ANTHROPIC_VERSION,
+            "Content-Type": "application/json",
+        }
+        if api_key := self._profile.api_key.strip():
+            headers["x-api-key"] = api_key
+
+        collected: list[str] = []
+        seen: set[str] = set()
+        after_id: Optional[str] = None
+        max_pages = 5
+
+        async with httpx.AsyncClient(timeout=self._timeout, transport=self._transport) as client:
+            for page in range(max_pages):
+                params: dict[str, str | int] = {"limit": 1000}
+                if after_id:
+                    params["after_id"] = after_id
+                resp = await client.get(url, headers=headers, params=params)
+                if page == 0 and resp.status_code == 400:
+                    resp = await client.get(url, headers=headers)
+                    resp.raise_for_status()
+                    for mid in extract_model_ids(resp.json()):
+                        if mid not in seen:
+                            seen.add(mid)
+                            collected.append(mid)
+                    break
+                resp.raise_for_status()
+                payload = resp.json()
+                for mid in extract_model_ids(payload):
+                    if mid not in seen:
+                        seen.add(mid)
+                        collected.append(mid)
+                if isinstance(payload, dict) and payload.get("has_more") and payload.get("last_id"):
+                    next_cursor = str(payload["last_id"])
+                    if next_cursor == after_id:
+                        break
+                    after_id = next_cursor
+                else:
+                    break
+
+        return collected
 
     async def complete(self, system_prompt: str, user_prompt: str) -> str:
         """Execute a non-streaming Anthropic Messages API request."""

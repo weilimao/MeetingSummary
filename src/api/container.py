@@ -15,7 +15,7 @@ from src.adapters.speaker_campp import CamPlusPlusEmbeddingEngine
 from src.adapters.speaker_sherpa import SherpaOnnxEmbeddingEngine
 from src.adapters.sqlite_repo import SqliteStorageRepo
 from src.adapters.tmeet_bridge import TmeetBridge
-from src.core.audio_capture import WindowsDualAudioSource
+from src.core.audio_capture import create_audio_source
 from src.core.incremental_summarizer import IncrementalPromptConfig
 from src.core.mcp_service import MeetingMcpService
 from src.core.meeting_exporter import save_meeting_archive
@@ -140,7 +140,7 @@ class AppContainer:
                     save_meeting_archive(cfg.storage.export_dir, stale, turns, summaries)
 
         bus = event_bus or EventBus()
-        src = audio_source or WindowsDualAudioSource(cfg.audio)
+        src = audio_source or create_audio_source(cfg.audio)
         vad = DualChannelVadSegmenter(cfg.audio)
         asr = asr_engine or build_asr_engine(cfg)
         emb = embedding_engine if embedding_engine is not None else build_embedding_engine(cfg)

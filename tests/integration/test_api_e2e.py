@@ -1019,3 +1019,107 @@ def test_ws_auto_naming_events(tmp_path: Path) -> None:
             finished_evt = _next_matching_event(ws, "meeting.auto_naming_finished", fail_meeting_id)
             assert finished_evt["payload"]["status"] == "failed"
             assert finished_evt["payload"]["reason"] == "error"
+
+
+def test_llm_fetch_models_endpoint(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Verify POST /api/config/llm/models validates input, falls back to saved key, and does not mutate config."""
+    from src.adapters.llm_anthropic import AnthropicLLMProvider
+    from src.adapters.llm_openai import OpenAILLMProvider
+
+    captured_calls: list[tuple[str, str, str]] = []
+
+    async def fake_openai_list_models(self: OpenAILLMProvider) -> list[str]:
+        captured_calls.append(("openai", self._profile.base_url, self._profile.api_key))
+        return ["gpt-4o-mini", "gpt-4o", "deepseek-chat"]
+
+    async def fake_anthropic_list_models(self: AnthropicLLMProvider) -> list[str]:
+        captured_calls.append(("anthropic", self._profile.base_url, self._profile.api_key))
+        return ["claude-3-5-sonnet-latest", "claude-3-7-sonnet-latest"]
+
+    monkeypatch.setattr(OpenAILLMProvider, "list_models", fake_openai_list_models)
+    monkeypatch.setattr(AnthropicLLMProvider, "list_models", fake_anthropic_list_models)
+
+    cfg = AppConfig(
+        asr=ASRConfig(provider="sherpa_onnx"),
+        llm=LLMConfig(
+            active_profile="openai_default",
+            profiles={
+                "openai_default": LLMProfileConfig(
+                    provider="openai",
+                    base_url="https://api.openai.com/v1",
+                    api_key="sk-saved-openai",
+                    model="gpt-4o-mini",
+                ),
+                "anthropic_default": LLMProfileConfig(
+                    provider="anthropic",
+                    base_url="https://api.anthropic.com",
+                    api_key="sk-saved-ant",
+                    model="claude-3-5-sonnet-latest",
+                ),
+            },
+        ),
+        speaker=SpeakerConfig(enabled=False),
+        storage=StorageConfig(
+            db_path=str(tmp_path / "models_test.db"),
+            export_dir=str(tmp_path / "exports"),
+        ),
+    )
+    container = AppContainer.create(
+        config=cfg,
+        config_path=tmp_path / "config.yaml",
+        audio_source=_FakeAudioSource(),
+        asr_engine=_FakeASREngine(),
+        embedding_engine=_FakeEmbeddingEngine(),
+        llm_provider=_FakeLLMProvider(),
+        speech_gate=SileroSpeechGate("unused.onnx", enabled=False),
+    )
+    app = create_app(container=container)
+
+    with TestClient(app) as client:
+        bad_resp = client.post(
+            "/api/config/llm/models",
+            json={
+                "profile_name": "openai_default",
+                "provider": "openai",
+                "base_url": "   ",
+                "api_key": "",
+            },
+        )
+        assert bad_resp.status_code == 400
+
+        # Empty api_key falls back to saved key for openai_default; explicit base_url is probed without mutating config.
+        ok_openai = client.post(
+            "/api/config/llm/models",
+            json={
+                "profile_name": "openai_default",
+                "provider": "openai",
+                "base_url": "http://127.0.0.1:18444/route",
+                "api_key": "",
+            },
+        )
+        assert ok_openai.status_code == 200
+        assert ok_openai.json() == {
+            "ok": True,
+            "provider": "openai",
+            "models": ["gpt-4o-mini", "gpt-4o", "deepseek-chat"],
+            "count": 3,
+        }
+
+        # Explicit api_key overrides stored key for Anthropic probe.
+        ok_ant = client.post(
+            "/api/config/llm/models",
+            json={
+                "profile_name": "anthropic_default",
+                "provider": "anthropic",
+                "base_url": "https://custom.anthropic.local",
+                "api_key": "sk-override-ant",
+            },
+        )
+        assert ok_ant.status_code == 200
+        assert ok_ant.json()["count"] == 2
+        assert captured_calls == [
+            ("openai", "http://127.0.0.1:18444/route", "sk-saved-openai"),
+            ("anthropic", "https://custom.anthropic.local", "sk-override-ant"),
+        ]
+        # Saved config remains untouched until user clicks Save.
+        assert cfg.llm.profiles["openai_default"].base_url == "https://api.openai.com/v1"

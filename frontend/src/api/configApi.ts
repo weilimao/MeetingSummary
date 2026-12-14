@@ -40,6 +40,18 @@ export const configApi = {
     return apiJson("/api/config/llm/test", { method: "POST" });
   },
 
+  fetchLlmModels(payload: {
+    profile_name: string;
+    provider: LLMProviderName;
+    base_url: string;
+    api_key: string;
+  }): Promise<{ ok: boolean; provider: string; models: string[]; count: number }> {
+    return apiJson("/api/config/llm/models", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+
   revealLlmKey(profileName: string): Promise<{ profile_name: string; api_key: string }> {
     return apiJson(`/api/config/llm/${encodeURIComponent(profileName)}/key`);
   },

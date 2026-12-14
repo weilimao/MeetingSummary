@@ -220,3 +220,158 @@
     grid-template-columns: 1fr;
   }
 }
+
+/* ---------- LLM Model Field & Virtual Search Select ---------- */
+.llm-model-field-row {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  min-width: 0;
+}
+
+.llm-model-select-wrap {
+  flex: 1;
+  min-width: 0;
+}
+
+.virtual-select {
+  position: relative;
+  width: 100%;
+  min-width: 0;
+}
+
+.virtual-select-suffix {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.virtual-select-icon-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px;
+  border: none;
+  background: transparent;
+  color: var(--text-tertiary);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+  transition: color 120ms ease, transform 150ms ease;
+}
+
+.virtual-select-icon-btn:hover:not(:disabled) {
+  color: var(--text-primary);
+}
+
+.virtual-select-icon-btn:disabled {
+  cursor: not-allowed;
+  opacity: 0.5;
+}
+
+.virtual-select-arrow.is-open {
+  transform: rotate(180deg);
+}
+
+.virtual-select-dropdown {
+  position: absolute;
+  top: calc(100% + 4px);
+  left: 0;
+  right: 0;
+  z-index: 1050;
+  border-radius: 8px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-sm);
+  overflow: hidden;
+}
+
+.virtual-select-meta {
+  padding: 6px 10px;
+  font-size: 11px;
+  color: var(--text-tertiary);
+  background: var(--bg-subtle);
+  border-bottom: 1px solid var(--divider-color);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.virtual-select-list {
+  overflow-y: auto;
+  overflow-x: hidden;
+  position: relative;
+}
+
+.virtual-select-spacer {
+  position: relative;
+  width: 100%;
+}
+
+.virtual-select-slice {
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  will-change: transform;
+}
+
+.virtual-select-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 0 10px;
+  font-size: 13px;
+  color: var(--text-primary);
+  cursor: pointer;
+  user-select: none;
+  transition: background-color 100ms ease;
+}
+
+.virtual-select-option.is-active {
+  background: var(--bg-muted);
+}
+
+.virtual-select-option.is-selected {
+  color: var(--brand-primary-text);
+  background: var(--brand-primary-soft);
+  font-weight: 500;
+}
+
+.virtual-select-option-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.virtual-select-check {
+  flex-shrink: 0;
+  font-size: 12px;
+  color: var(--brand-primary);
+}
+
+.virtual-select-empty {
+  padding: 12px 10px;
+  text-align: center;
+  font-size: 12px;
+  color: var(--text-tertiary);
+  line-height: 1.5;
+}
+
+.virtual-select-custom-btn {
+  margin-top: 6px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  border: 1px solid var(--brand-primary-border);
+  background: var(--brand-primary-soft);
+  color: var(--brand-primary-text);
+  font-size: 12px;
+  cursor: pointer;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}

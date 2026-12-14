@@ -6,6 +6,7 @@ import {
   ExportOutlined,
   FileTextOutlined,
   ProfileOutlined,
+  RobotOutlined,
 } from "@ant-design/icons";
 import { Button, Checkbox, Popconfirm, Select, Tooltip } from "antd";
 import type { MeetingListItem, MergedSourceKind, PreferSummaryKind } from "../../types/meeting";
@@ -23,6 +24,7 @@ interface HistoryCardProps {
   onOpenSummary: (meetingId: string) => void;
   onOpenTranscript: (meetingId: string) => void;
   onCloseMeeting?: () => void;
+  onShareMcp?: (meeting: MeetingListItem) => void;
   onExportMeeting: (meetingId: string, title: string) => void;
   onEditTitle: (meeting: MeetingListItem) => void;
   onDeleteMeeting: (meetingId: string) => void;
@@ -40,6 +42,7 @@ export function HistoryCard({
   onOpenSummary,
   onOpenTranscript,
   onCloseMeeting,
+  onShareMcp,
   onExportMeeting,
   onEditTitle,
   onDeleteMeeting,
@@ -166,6 +169,15 @@ export function HistoryCard({
         </div>
 
         <div className="history-card-actions-util">
+          <Tooltip title="通过 MCP 将本次会议告诉 AI">
+            <Button
+              size="small"
+              icon={<RobotOutlined />}
+              onClick={() => onShareMcp?.(m)}
+            >
+              告诉 AI
+            </Button>
+          </Tooltip>
           <Tooltip title="导出完整 Markdown">
             <Button
               size="small"

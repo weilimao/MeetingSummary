@@ -457,6 +457,7 @@ export function useAppSettings() {
     triggerGpuModelDownload,
     saveLlmProfile,
     testLlm: configApi.testLlm,
+    fetchLlmModels: configApi.fetchLlmModels,
     revealLlmKey: configApi.revealLlmKey,
     updateSummaryDetail,
     updateIncrementalEnabled,

@@ -2,7 +2,7 @@
 
 > **所属业务域**: Web Presentation  
 > **维护状态**: 活跃维护 (Active)  
-> **最后更新日期**: 2026-12-11
+> **最后更新日期**: 2026-12-14
 
 ---
 
@@ -194,6 +194,21 @@ sequenceDiagram
 - **业务功能概述**: 更新根目录 `start.bat`（保持 UTF-8 无 BOM + CRLF）：在检测到 `npm` 与 `frontend\node_modules` 时优先在独立窗口拉起 Vite 开发服务器（`npm run dev -- --strictPort`，固定 `5173` 端口；若 `5173` 已监听则直接复用），待 `5173` 与 `8765` 就绪后打开 `http://localhost:5173/static/` 实现前端源码实时热更新（HMR），主窗口运行 `main.py` 并在退出时清理本次拉起的 `TXHY-Vite-Dev` 伴随进程；缺少 `npm` 或 `frontend\node_modules` 时自动回退至 `http://127.0.0.1:8765` 静态托管模式。
 - **核心入口/代码关联**: `start.bat, frontend/vite.config.ts, tests/unit/test_start_bat.py, src/api/server.py`
 
+### 历史记录「告诉 AI」弹窗与按类型复制 MCP 提示词
+- **实现时间**: 2026-12-13
+- **业务功能概述**: 在 HistoryCard 操作栏新增「告诉 AI」按钮，点击弹出 ShareMeetingMcpModal（「将本次会议通过 MCP 告诉 AI」），提供增量会议纪要、完整会议纪要与逐字稿三个选项；无内容选项自动置灰禁用，点击可用选项通过 copyText 复制对应 ai-meeting-summary MCP 获取提示词（含 get_meeting_summary 与 get_meeting_transcript 分页提示）并附成功反馈与失败手动复制降级，同步重建 frontend/dist。
+- **核心入口/代码关联**: `frontend/src/utils/mcpPrompt.ts, frontend/src/components/modals/ShareMeetingMcpModal.tsx, frontend/src/components/history/HistoryCard.tsx, frontend/src/components/history/HistoryPanel.tsx, frontend/src/App.tsx, frontend/src/styles/panels.css`
+
+### macOS 平台能力探测与界面文案适配
+- **实现时间**: 2026-12-14
+- **业务功能概述**: routes_config._probe_capabilities 新增 platform 与 cuda_supported 字段并在 macOS 下屏蔽 NVIDIA CUDA 模式与 install_gpu.bat 下载；AboutPanel 动态区分 macOS / Windows 桌面客户端标签，QuickAnswerFloatingView 去 Windows 硬编码防截屏文案，HardwareAsrCard 在 macOS 下隐藏 CUDA 独显配置引导，StorageLocationCard 适配 POSIX 示例路径，app_update 与 github.go 支持 .dmg/.zip 资产匹配并重建 frontend/dist。
+- **核心入口/代码关联**: `src/api/routes_config.py, src/core/app_update.py, frontend/src/components/about/AboutPanel.tsx, frontend/src/components/quickAnswer/QuickAnswerFloatingView.tsx, frontend/src/components/settings/HardwareAsrCard.tsx, frontend/src/components/settings/StorageLocationCard.tsx`
+
+### AI 模型列表动态获取与虚拟列表搜索选择组件
+- **实现时间**: 2026-12-14
+- **业务功能概述**: LlmSettingsCard 调换 API Key 与模型名称位置（Base URL + API Key 同行后接模型名称与获取模型按钮）；新增通用 VirtualSearchSelect 组件（固定行高视口切片 + overscan 缓冲，支持直接自定义输入、实时关键词搜索过滤与键盘导航）；后端新增 llm_common.py、OpenAILLMProvider/AnthropicLLMProvider.list_models 与 POST /api/config/llm/models（支持未填 Key 时回退已存密钥，不提前篡改配置），同步重建 frontend/dist。
+- **核心入口/代码关联**: `src/adapters/llm_common.py, src/adapters/llm_openai.py, src/adapters/llm_anthropic.py, src/api/routes_config.py, frontend/src/components/common/VirtualSearchSelect.tsx, frontend/src/components/settings/LlmSettingsCard.tsx, frontend/src/api/configApi.ts, frontend/src/hooks/useAppSettings.ts, frontend/src/styles/settings.css`
+
 <!-- FEATURE_LIST_END -->
 
 ---
@@ -204,16 +219,18 @@ sequenceDiagram
 | :--- | :--- | :--- | :--- |
 <!-- SYMBOL_TABLE_START -->
 | 前端模块 | `MarkdownRenderer` (`renderMarkdownToHtml`, `markdownToPlainText`) | `frontend/src/utils/markdown.ts` | 零依赖防 XSS 的本地 Markdown 解析与纯文本转换 |
+| 前端模块 | `mcpPrompt` (`getMeetingMcpOptions`, `buildMeetingMcpPrompt`) | `frontend/src/utils/mcpPrompt.ts` | 根据会议状态判定增量纪要/完整纪要/逐字稿可用性并生成对应 `ai-meeting-summary` MCP 工具获取提示词（含长逐字稿分页提示） |
 | 前端模块 | `Clipboard & Export` (`copyText`, `copyRichMarkdown`, `downloadMeetingArchive`) | `frontend/src/utils/clipboard.ts` | 剪贴板复制、Blob 下载与导出文件名解析 |
 | 前端模块 | `desktopWindowBridge` (`createDesktopWindowBridge`, `resolveDesktopBridgeCredentials`, `consumeDesktopBridgeCredentials`), `desktopUpdateBridge` (`createDesktopUpdateBridge`), `createDesktopRequester` | `frontend/src/desktop/desktopWindowBridge.ts`, `frontend/src/desktop/desktopUpdateBridge.ts`, `frontend/src/desktop/desktopHttp.ts` | 桌面端 URL hash 窗口控制凭据消费与复用、回环 HTTP 公共请求器、`window` 与 `update` 桌面桥接（浏览器下不可用降级） |
 | 前端模块 | `Clipboard & Export` (`copyText`, `copyRichMarkdown`, `downloadMeetingArchive`) | `frontend/src/utils/clipboard.ts` | 剪贴板复制、Blob 下载与导出文件名解析 |
 | 状态 Hooks | `useMeetingWorkspace` (`closeCurrentMeeting`, `deleteMeetings`, `meeting.title_updated`, `meeting.auto_naming_finished`, `qaMode`, `qaTurns`, `askQuestion`), `useMergedAndVoiceQa`, `useQuickAnswer` (`askQuickAnswer`, `retryQuickAnswer`, `removeCard`), `useFloatingMode`, `useAppSettings`, `useAppUpdater`, `useViewport`, `useSystemTheme` | `frontend/src/hooks/` | 会中/会后状态调度、单次/追问多轮对话历史管理、批量删除清理与单次刷新、AI 快速回答远程监听与文案流调度（含原地重答与单卡清理）、桌面浮窗状态同步与切换、应用版本信息与自动更新状态机（静默检查/轮询/后台下载）、动态时间默认标题与 AI 自动命名 WS 同步（含竞态保护与终态收口兜底）、单场退出复位与 SSE 中止保护、联合问答与语音提问状态、断点和系统主题响应式适配 |
-| 组件与服务入口 | `App`, `TopControlBar`, `buildWorkbenchNavItems`, `TranscriptPanel`, `SummaryPanel`, `SummaryQaPanel`, `SummaryHeaderControls`, `ConfirmGenerateSummaryModal`, `QuickAnswerPanel`, `QuickAnswerCard`, `QuickAnswerFloatingView`, `QuickAnswerRoleModal`, `HistoryPanel`, `HistoryCard`, `ConfirmBatchDeleteModal`, `SettingsPanel`, `LlmSettingsCard`, `IncrementalTriggerFields`, `VoiceprintCard`, `StorageLocationCard`, `HardwareAsrCard`, `ModelDownloadProgress`, `GpuSetupModal`, `McpGuideCard`, `AboutView`, `AboutPanel`, `UpdateModal`, `ReleaseNotesModal`, `AppUpdateDialogs`, `RenameMeetingModal`, `MergedSummaryModal`, `_resolve_static_root` | `frontend/src/App.tsx`, `frontend/src/components/`, `src/api/server.py` | 全屏双栏/单列响应式工作台、纪要面板多轮追问（单次/追问模式切换与多轮渲染）、「AI 快速回答」独立页签、桌面快捷浮窗视图与角色定位设置、实时增量触发条件配置（工作台快捷弹窗与设置页复用）、自定义数据与模型存储位置及迁移设置、独显 GPU 安装向导与模型下载实时进度展示、生成完整纪要与历史批量删除二次确认弹窗、「关于」页签与版本更新/日志弹窗、日期分组与等高历史卡片布局、全选切换与批量删除、关键词搜索与含纪要筛选、增量生成开关与停止中反馈、历史批量导入、多选合并与 MCP 指南托管 |
+| 组件与服务入口 | `App`, `TopControlBar`, `buildWorkbenchNavItems`, `TranscriptPanel`, `SummaryPanel`, `SummaryQaPanel`, `SummaryHeaderControls`, `ConfirmGenerateSummaryModal`, `QuickAnswerPanel`, `QuickAnswerCard`, `QuickAnswerFloatingView`, `QuickAnswerRoleModal`, `HistoryPanel`, `HistoryCard`, `ShareMeetingMcpModal`, `ConfirmBatchDeleteModal`, `SettingsPanel`, `LlmSettingsCard`, `VirtualSearchSelect`, `IncrementalTriggerFields`, `VoiceprintCard`, `StorageLocationCard`, `HardwareAsrCard`, `ModelDownloadProgress`, `GpuSetupModal`, `McpGuideCard`, `AboutView`, `AboutPanel`, `UpdateModal`, `ReleaseNotesModal`, `AppUpdateDialogs`, `RenameMeetingModal`, `MergedSummaryModal`, `_resolve_static_root` | `frontend/src/App.tsx`, `frontend/src/components/`, `src/api/server.py` | 全屏双栏/单列响应式工作台、纪要面板多轮追问（单次/追问模式切换与多轮渲染）、「AI 快速回答」独立页签、桌面快捷浮窗视图与角色定位设置、AI 接口虚拟列表模型选择器与动态获取、实时增量触发条件配置（工作台快捷弹窗与设置页复用）、自定义数据与模型存储位置及迁移设置、独显 GPU 安装向导与模型下载实时进度展示、生成完整纪要与历史批量删除二次确认弹窗、「关于」页签与版本更新/日志弹窗、日期分组与等高历史卡片布局、全选切换与批量删除、关键词搜索与含纪要筛选、增量生成开关与停止中反馈、历史批量导入、多选合并与 MCP 指南托管 |
+| 模型列表拉取 | `normalize_models_endpoint`, `extract_model_ids`, `OpenAILLMProvider.list_models`, `AnthropicLLMProvider.list_models`, `fetch_llm_models`, `configApi.fetchLlmModels` | `src/adapters/llm_common.py`, `src/adapters/llm_openai.py`, `src/adapters/llm_anthropic.py`, `src/api/routes_config.py`, `frontend/src/api/configApi.ts`, `frontend/src/hooks/useAppSettings.ts` | 规范化 OpenAI / Anthropic `/models` 端点（含 404 回退与分页/去重），提供 `POST /api/config/llm/models` 支持基于当前 Base URL 与 Key（留空回退已存密钥）动态拉取可用模型列表 |
 | 后端版本与系统接口 | `get_app_version`, `build_app_info`, `load_release_notes`, `AppUpdateChecker`, `GitHubReleaseSource`, `create_system_router` | `src/shared/version.py`, `src/core/app_update.py`, `src/adapters/github_release.py`, `src/api/routes_system.py` | 读取注入版本号与 `release-notes.md`、提供 `/api/system/{app-info,release-notes,update/check}` 供浏览器及调试模式查看版本与检查更新 |
 | 独显安装与模型管理 | `DownloadProgressTracker`, `ModelDownloadManager`, `probe_nvidia_hardware`, `inspect_gpu_models`, `build_gpu_install_script`, `GpuModelDownloadManager`, `download_gpu_install_script`, `download_models`, `download_gpu_models`, `_probe_capabilities (is_frozen)` | `src/shared/download_progress.py`, `src/shared/model_manager.py`, `src/shared/gpu_installer.py`, `src/api/routes_config.py`, `src/api/container.py`, `install_gpu.bat` | 线程安全模型下载进度追踪（字节/百分比/速率/ETA/解压阶段）、离线 ONNX 流式分块下载及镜像重试复位、ModelScope 缓存增量监控、NVIDIA 硬件显卡探测、一键批处理脚本（UTF-8 CRLF）生成与下载、打包态 (`is_frozen`) GPU 安装边界提示及网页端后台预下载模型权重 |
 | 语音提问采集 | `QaVoiceRecorder`, `create_qa_router`, `MeetingPipeline.add_chunk_tap` / `set_chunk_tap` | `src/core/qa_voice_recorder.py`, `src/api/routes_qa.py`, `src/core/meeting_pipeline.py` | 追问栏「听远程提问」按需录音（监听中走多订阅键只读分片 Tap、待机开独立 Loopback 流）及 ASR 自动识别发送 |
 | AI 快速回答监听 | `QuickAnswerListener`, `build_quick_answer_system_prompt`, `stream_quick_answer`, `create_quick_answer_router` | `src/core/quick_answer.py`, `src/api/routes_quick_answer.py`, `src/api/ws_stream.py` | 「AI 快速回答」独立远程扬声器连续监听（Tap/独立 Loopback 流）、VAD 自动断句、外语译文+话术流式回答、自定义角色定位持久化注入及可选会议上下文关联 |
-| 音频双通道控制 | `WindowsDualAudioSource.set_channel_enabled`, `DualChannelVadSegmenter.flush_channel`, `MeetingPipeline.set_audio_channels`, `update_audio_channels` | `src/core/audio_capture.py`, `src/core/vad_segmenter.py`, `src/core/meeting_pipeline.py`, `src/api/routes_config.py` | 本地麦克风与远端扬声器 Loopback 独立开关、会中流热启停、VAD 冲刷重置及 `PUT /api/config/audio` + `audio.channels` WS 同步 |
+| 音频双通道控制 | `create_audio_source`, `list_audio_devices`, `WindowsDualAudioSource`, `MacOSDualAudioSource`, `DualChannelVadSegmenter.flush_channel`, `MeetingPipeline.set_audio_channels`, `update_audio_channels` | `src/core/audio_capture.py`, `src/core/audio_capture_mac.py`, `src/core/vad_segmenter.py`, `src/core/meeting_pipeline.py`, `src/api/routes_config.py` | 跨平台本地麦克风与远端扬声器 Loopback 独立开关（Windows WASAPI / macOS Process Tap 或 `sounddevice` 虚拟声卡）、会中流热启停、VAD 冲刷重置及 `PUT /api/config/audio` + `audio.channels` WS 同步 |
 | 声纹录入、导入与匹配 | `decode_audio_bytes`, `prepareVoiceprintAudioPayload`, `SileroSpeechGate.split_speech_regions_with_bounds`, `SpeakerChangeSplitter`, `SpeakerManager`, `import_voiceprint`, `VoiceprintCard` (`VOICEPRINT_READING_SCRIPTS`) | `src/core/audio_loader.py`, `src/core/speech_gate.py`, `src/core/speaker_splitter.py`, `src/core/speaker_manager.py`, `src/api/routes_config.py`, `frontend/src/utils/audioFile.ts`, `frontend/src/components/settings/VoiceprintCard.tsx` | 声纹库匹配阈值统一 (`0.55`) 与界面联动告警、去静音纯人声 `voiced_samples` 对齐、朗读参考文案与 4s 录制倒计时、以及本地音频文件解码重采样导入多样本融合 |
 <!-- SYMBOL_TABLE_END -->
 
@@ -233,6 +250,9 @@ sequenceDiagram
 ## 6. 模块变更历史 (Change History)
 
 <!-- MODULE_CHANGELOG_START -->
+- `2026-12-14`: 实现业务功能点【AI 模型列表动态获取与虚拟列表搜索选择组件】。
+- `2026-12-14`: 实现业务功能点【macOS 平台能力探测与界面文案适配】。
+- `2026-12-13`: 实现业务功能点【历史记录「告诉 AI」弹窗与按类型复制 MCP 提示词】。
 - `2026-12-11`: 实现业务功能点【start.bat 默认开发热更新启动模式 (npm run dev)】。
 - `2026-12-11`: 实现业务功能点【增量纪要最低条数与触发间隔界面可配置】。
 - `2026-12-11`: 实现业务功能点【声纹库匹配修复、朗读参考文本与音频文件导入声纹】。

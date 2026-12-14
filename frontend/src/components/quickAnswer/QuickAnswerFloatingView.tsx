@@ -66,10 +66,10 @@ export function QuickAnswerFloatingView({
   const recentTranscripts = transcripts.slice(0, 2);
 
   const captureTagTooltip = captureExcluded
-    ? "已启用 Windows 防截屏保护，共享屏幕或录屏时他人看不到此浮窗"
+    ? "已启用防截屏保护，共享屏幕或录屏时他人看不到此浮窗"
     : captureSupported
-      ? "未能启用 Windows 防截屏保护，共享屏幕时可能会被看到"
-      : "当前系统低于 Windows 10 2004，无法对屏幕共享隐藏浮窗";
+      ? "未能启用防截屏保护，共享屏幕时可能会被看到"
+      : "当前系统环境不支持对屏幕共享隐藏浮窗";
 
   const handleSend = () => {
     const trimmed = draft.trim();

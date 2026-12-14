@@ -31,6 +31,7 @@ import type {
 import { groupMeetingsByDate } from "../../utils/format";
 import { ConfirmBatchDeleteModal } from "../modals/ConfirmBatchDeleteModal";
 import { RenameMeetingModal } from "../modals/RenameMeetingModal";
+import { ShareMeetingMcpModal } from "../modals/ShareMeetingMcpModal";
 import { HistoryCard } from "./HistoryCard";
 
 type HistoryFilterMode = "all" | "has_summary";
@@ -60,6 +61,8 @@ interface HistoryPanelProps {
   onPreviewMerged: (meetingIds: string[]) => void;
   onMergeAndAsk: (meetingIds: string[]) => void;
   onImportFiles: (files: Array<{ filename: string; content: string }>) => Promise<ImportMeetingsResponse>;
+  onNotifySuccess?: (msg: string) => void;
+  onNotifyError?: (msg: string) => void;
 }
 
 export function HistoryPanel({
@@ -81,8 +84,11 @@ export function HistoryPanel({
   onPreviewMerged,
   onMergeAndAsk,
   onImportFiles,
+  onNotifySuccess,
+  onNotifyError,
 }: HistoryPanelProps) {
   const [editingMeeting, setEditingMeeting] = useState<MeetingListItem | null>(null);
+  const [mcpTargetMeeting, setMcpTargetMeeting] = useState<MeetingListItem | null>(null);
   const [renaming, setRenaming] = useState(false);
   const [deletingId, setDeletingId] = useState<string | null>(null);
   const [batchDeleteOpen, setBatchDeleteOpen] = useState(false);
@@ -408,6 +414,7 @@ export function HistoryPanel({
                       onOpenSummary={onOpenSummary}
                       onOpenTranscript={onOpenTranscript}
                       onCloseMeeting={onCloseMeeting}
+                      onShareMcp={setMcpTargetMeeting}
                       onExportMeeting={onExportMeeting}
                       onEditTitle={setEditingMeeting}
                       onDeleteMeeting={handleDelete}
@@ -437,6 +444,14 @@ export function HistoryPanel({
           if (!batchDeleting) setBatchDeleteOpen(false);
         }}
         onConfirm={handleConfirmBatchDelete}
+      />
+
+      <ShareMeetingMcpModal
+        open={Boolean(mcpTargetMeeting)}
+        meeting={mcpTargetMeeting}
+        onCancel={() => setMcpTargetMeeting(null)}
+        onNotifySuccess={onNotifySuccess}
+        onNotifyError={onNotifyError}
       />
     </div>
   );

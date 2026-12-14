@@ -13,6 +13,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -94,7 +95,28 @@ func (m *Manager) buildEnv(base []string, token string) []string {
 	return append(env, "TXHY_SHUTDOWN_TOKEN="+token)
 }
 
-// ResolveBackendExecutable locates backend/txhy-server.exe relative to the desktop binary.
+func backendCandidatePaths(exeDir, goos string) []string {
+	switch goos {
+	case "windows":
+		return []string{
+			filepath.Join(exeDir, "backend", "txhy-server.exe"),
+			filepath.Join(exeDir, "txhy-server.exe"),
+		}
+	case "darwin":
+		return []string{
+			filepath.Join(exeDir, "..", "Resources", "backend", "txhy-server"),
+			filepath.Join(exeDir, "backend", "txhy-server"),
+			filepath.Join(exeDir, "txhy-server"),
+		}
+	default:
+		return []string{
+			filepath.Join(exeDir, "backend", "txhy-server"),
+			filepath.Join(exeDir, "txhy-server"),
+		}
+	}
+}
+
+// ResolveBackendExecutable locates the bundled Python sidecar relative to the desktop binary.
 func ResolveBackendExecutable() (string, error) {
 	if override := strings.TrimSpace(os.Getenv("TXHY_SERVER_EXE")); override != "" {
 		if _, err := os.Stat(override); err == nil {
@@ -107,16 +129,12 @@ func ResolveBackendExecutable() (string, error) {
 		return "", err
 	}
 	exeDir := filepath.Dir(exePath)
-	candidates := []string{
-		filepath.Join(exeDir, "backend", "txhy-server.exe"),
-		filepath.Join(exeDir, "txhy-server.exe"),
-	}
-	for _, c := range candidates {
+	for _, c := range backendCandidatePaths(exeDir, runtime.GOOS) {
 		if fi, err := os.Stat(c); err == nil && !fi.IsDir() {
 			return c, nil
 		}
 	}
-	return "", fmt.Errorf("未找到本地服务程序 backend\\txhy-server.exe（请确认安装包完整安装）")
+	return "", fmt.Errorf("未找到本地服务程序 backend/txhy-server（请确认安装包完整安装）")
 }
 
 func isPortAvailable(host string, port int) bool {

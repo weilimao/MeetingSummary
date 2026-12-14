@@ -7,6 +7,8 @@ export type LLMProviderName = "openai" | "anthropic";
 export type ASRProviderName = "sherpa_onnx" | "funasr" | "openai";
 
 export interface HardwareCapabilities {
+  platform?: string;
+  cuda_supported?: boolean;
   sherpa_onnx_installed: boolean;
   funasr_installed: boolean;
   modelscope_installed?: boolean;

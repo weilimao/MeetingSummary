@@ -131,7 +131,10 @@ export function StorageLocationCard({
             <Input
               value={targetDir}
               onChange={(e) => setTargetDir(e.target.value)}
-              placeholder={defaultDir || "例如：D:\\MeetingSummaryData"}
+              placeholder={
+                defaultDir ||
+                (currentDir.startsWith("/") ? "例如：~/Documents/MeetingSummaryData" : "例如：D:\\MeetingSummaryData")
+              }
               disabled={saving}
             />
             <Button

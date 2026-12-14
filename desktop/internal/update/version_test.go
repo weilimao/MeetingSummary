@@ -52,10 +52,26 @@ func TestSelectInstallerAsset(t *testing.T) {
 		t.Fatalf("expected arch fallback, got %+v", got)
 	}
 	if SelectInstallerAsset(assets, "darwin", "arm64") != nil {
-		t.Fatal("non-windows platforms must not select an installer")
+		t.Fatal("windows-only assets must not match darwin")
 	}
 	if SelectInstallerAsset(assets[:1], "windows", "amd64") != nil {
 		t.Fatal("no installer asset expected")
+	}
+}
+
+func TestSelectInstallerAssetDarwin(t *testing.T) {
+	assets := []ReleaseAsset{
+		{Name: "TXHY-v0.2.0-windows-amd64-installer.exe", BrowserDownloadURL: "https://x/win"},
+		{Name: "TXHY-v0.2.0-darwin-amd64.dmg", BrowserDownloadURL: "https://x/mac-amd64"},
+		{Name: "TXHY-v0.2.0-darwin-arm64.dmg", BrowserDownloadURL: "https://x/mac-arm64"},
+	}
+	gotArm := SelectInstallerAsset(assets, "darwin", "arm64")
+	if gotArm == nil || gotArm.BrowserDownloadURL != "https://x/mac-arm64" {
+		t.Fatalf("expected darwin-arm64 dmg, got %+v", gotArm)
+	}
+	gotAmd := SelectInstallerAsset(assets, "darwin", "amd64")
+	if gotAmd == nil || gotAmd.BrowserDownloadURL != "https://x/mac-amd64" {
+		t.Fatalf("expected darwin-amd64 dmg, got %+v", gotAmd)
 	}
 }
 

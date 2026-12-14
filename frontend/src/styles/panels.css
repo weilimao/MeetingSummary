@@ -479,3 +479,138 @@
   gap: 8px;
   margin-bottom: 10px;
 }
+
+/* ---------- Share Meeting MCP Modal ---------- */
+.mcp-share-modal-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 8px;
+}
+
+.mcp-share-meeting-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-subtle);
+}
+
+.mcp-share-meeting-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.mcp-share-options {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.mcp-share-option-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 10px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 150ms ease, background-color 150ms ease, box-shadow 150ms ease;
+}
+
+.mcp-share-option-btn:hover:not(:disabled) {
+  border-color: var(--brand-primary);
+  background: var(--brand-primary-soft);
+  box-shadow: var(--shadow-xs);
+}
+
+.mcp-share-option-btn.is-copied {
+  border-color: var(--success-color);
+  background: rgba(0, 168, 112, 0.08);
+}
+
+.mcp-share-option-btn:disabled,
+.mcp-share-option-btn.is-disabled {
+  cursor: not-allowed;
+  opacity: 0.52;
+  background: var(--bg-muted);
+  border-color: var(--border-color);
+}
+
+.mcp-share-option-main {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  flex: 1;
+}
+
+.mcp-share-option-head {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.mcp-share-option-icon {
+  display: inline-flex;
+  align-items: center;
+  color: var(--brand-primary);
+  font-size: 15px;
+}
+
+.mcp-share-option-btn:disabled .mcp-share-option-icon {
+  color: var(--text-tertiary);
+}
+
+.mcp-share-option-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.mcp-share-option-btn:disabled .mcp-share-option-title {
+  color: var(--text-tertiary);
+}
+
+.mcp-share-option-desc {
+  font-size: 12px;
+  color: var(--text-secondary);
+  line-height: 1.45;
+}
+
+.mcp-share-option-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--brand-primary-text);
+  white-space: nowrap;
+}
+
+.mcp-share-option-btn.is-copied .mcp-share-option-action {
+  color: var(--success-color);
+}
+
+.mcp-share-option-btn:disabled .mcp-share-option-action {
+  color: var(--text-tertiary);
+}
+
+.mcp-share-fallback {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}

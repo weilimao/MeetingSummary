@@ -266,4 +266,27 @@ describe("About page and in-app update flow", () => {
     expect(buildWorkbenchNavItems(true).map((i) => i.key)).toContain("about");
     expect(buildWorkbenchNavItems(false).map((i) => i.key)).toContain("about");
   });
+
+  it("desktop: renders macOS label when platform starts with darwin", async () => {
+    const bridge: DesktopUpdateBridge = {
+      available: true,
+      getAppInfo: vi.fn(async () => ({
+        version: "0.2.0",
+        repo: "weilimao/MeetingSummary",
+        repo_url: "https://github.com/weilimao/MeetingSummary",
+        releases_url: "https://github.com/weilimao/MeetingSummary/releases",
+        issues_url: "https://github.com/weilimao/MeetingSummary/issues",
+        platform: "darwin/arm64",
+        update_supported: false,
+      })),
+      getStatus: vi.fn(async () => makeStatus({})),
+      check: vi.fn(async () => makeStatus({})),
+      download: vi.fn(async () => makeStatus({})),
+      install: vi.fn(async () => makeStatus({})),
+      openUrl: vi.fn(async () => undefined),
+    };
+    renderHarness(bridge, { autoCheckDelayMs: 0, api: makeApi() });
+    expect(await screen.findByText("macOS 桌面客户端")).toBeInTheDocument();
+    expect(await screen.findByText("darwin/arm64")).toBeInTheDocument();
+  });
 });

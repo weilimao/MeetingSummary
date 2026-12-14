@@ -630,6 +630,8 @@ function WorkbenchContent({
                 throw err;
               }
             }}
+            onNotifySuccess={(m) => message.success(m)}
+            onNotifyError={(m) => message.error(m)}
           />
         )}
         {navKey === "settings" && (
@@ -646,6 +648,7 @@ function WorkbenchContent({
             onSaveLlm={settings.saveLlmProfile}
             onSaveIncrementalSettings={handleSaveIncrementalSettings}
             onTestLlm={settings.testLlm}
+            onFetchLlmModels={settings.fetchLlmModels}
             onRevealLlmKey={settings.revealLlmKey}
             onSwitchRuntimeMode={handleSwitchMode}
             onUpdatePowerThreads={settings.updatePowerThreads}

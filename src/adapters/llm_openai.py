@@ -7,6 +7,7 @@ import logging
 from typing import AsyncIterator, Optional
 import httpx
 
+from src.adapters.llm_common import extract_model_ids, normalize_models_endpoint
 from src.shared.config import LLMProfileConfig
 
 logger = logging.getLogger(__name__)
@@ -79,6 +80,27 @@ class OpenAILLMProvider:
                 *normalized_messages,
             ],
         }
+
+    async def list_models(self) -> list[str]:
+        """Fetch available model IDs from an OpenAI-compatible /models endpoint."""
+        url = normalize_models_endpoint(
+            self._profile.base_url, strip_suffix="/chat/completions"
+        )
+        headers: dict[str, str] = {"Content-Type": "application/json"}
+        if api_key := self._profile.api_key.strip():
+            headers["Authorization"] = f"Bearer {api_key}"
+
+        async with httpx.AsyncClient(timeout=self._timeout, transport=self._transport) as client:
+            resp = await client.get(url, headers=headers)
+            cleaned = self._profile.base_url.strip().rstrip("/")
+            if resp.status_code == 404 and not cleaned.endswith(
+                ("/models", "/v1", "/chat/completions")
+            ):
+                resp = await client.get(f"{cleaned}/models", headers=headers)
+            resp.raise_for_status()
+            payload = resp.json()
+
+        return extract_model_ids(payload)
 
     async def complete(self, system_prompt: str, user_prompt: str) -> str:
         """Execute a non-streaming chat completion request."""

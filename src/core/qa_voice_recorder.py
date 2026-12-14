@@ -3,15 +3,17 @@
 from __future__ import annotations
 
 import logging
+import sys
 import threading
 import time
 from typing import Any, Optional
 import numpy as np
 
-from src.core.audio_capture import pcm16_to_mono_float32, resolve_default_wasapi_loopback
+from src.core.audio_capture import create_audio_source, pcm16_to_mono_float32, resolve_default_wasapi_loopback
 from src.core.meeting_pipeline import MeetingPipeline
 from src.core.speech_gate import SileroSpeechGate, is_meaningful_transcript
-from src.shared.interfaces import ASREngine
+from src.shared.config import AudioConfig
+from src.shared.interfaces import ASREngine, AudioSource
 from src.shared.models import AudioChannel, AudioChunk
 
 logger = logging.getLogger(__name__)
@@ -37,6 +39,7 @@ class QaVoiceRecorder:
         self._started_at = 0.0
         self._pa: Any = None
         self._stream: Any = None
+        self._audio_source: Optional[AudioSource] = None
 
     @property
     def is_recording(self) -> bool:
@@ -143,11 +146,18 @@ class QaVoiceRecorder:
             self._pipeline = None
             stream = self._stream
             pa = self._pa
+            audio_source = self._audio_source
             self._stream = None
             self._pa = None
+            self._audio_source = None
 
         if mode == "tap" and pipeline is not None:
             pipeline.set_chunk_tap(None)
+        if audio_source is not None:
+            try:
+                audio_source.stop()
+            except Exception:
+                logger.exception("Error stopping standalone QA audio source")
         if stream is not None:
             try:
                 if stream.is_active():
@@ -181,6 +191,18 @@ class QaVoiceRecorder:
         self._total_samples += int(piece.size)
 
     def _open_standalone_stream(self, channel: AudioChannel) -> None:
+        if sys.platform != "win32":
+            cfg = AudioConfig(
+                target_sample_rate=self._target_sample_rate,
+                chunk_ms=100,
+                enable_mic=(channel == AudioChannel.LOCAL_MIC),
+                enable_loopback=(channel == AudioChannel.REMOTE_LOOPBACK),
+            )
+            src = create_audio_source(cfg)
+            src.start(self._on_tap_chunk)
+            self._audio_source = src
+            return
+
         import pyaudiowpatch as pyaudio
 
         pa = pyaudio.PyAudio()

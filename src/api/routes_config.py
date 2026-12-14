@@ -13,11 +13,12 @@ import subprocess
 import sys
 from typing import Literal, Optional
 from fastapi import APIRouter, BackgroundTasks, HTTPException, Request, Response
+import httpx
 from pydantic import BaseModel, Field
 
 from src.api.container import AppContainer
 from src.api.routes_mcp import normalize_mcp_path
-from src.core.audio_capture import list_wasapi_devices, record_default_mic_sample
+from src.core.audio_capture import list_audio_devices, record_default_mic_sample
 from src.core.audio_loader import decode_audio_bytes
 from src.core.mcp_service import MeetingMcpService
 from src.core.storage_migrator import migrate_data_directory, validate_target_directory
@@ -54,6 +55,13 @@ class UpdateLLMProfileRequest(BaseModel):
     max_tokens: int = Field(default=4096, ge=128, le=32768)
     set_active: bool = True
     summary_detail_level: Optional[Literal["compact", "standard", "detailed", "exhaustive"]] = None
+
+
+class FetchLLMModelsRequest(BaseModel):
+    profile_name: str = Field(default="openai_default", max_length=64)
+    provider: Literal["openai", "anthropic"]
+    base_url: str = Field(default="", max_length=300)
+    api_key: str = Field(default="", max_length=300)
 
 
 class UpdateSummaryConfigRequest(BaseModel):
@@ -120,8 +128,40 @@ class BrowseDirectoryRequest(BaseModel):
     initial_dir: str = Field(default="", max_length=500)
 
 
+def _open_macos_folder_dialog(initial_dir: str) -> str:
+    """Open a native macOS Finder folder selection dialog via AppleScript."""
+    escaped = initial_dir.replace("\\", "\\\\").replace('"', '\\"')
+    default_clause = (
+        f' default location (POSIX file "{escaped}")'
+        if initial_dir and Path(initial_dir).exists()
+        else ""
+    )
+    script = (
+        f'set chosenFolder to choose folder with prompt "选择 AI 会议笔记 数据与模型存储文件夹"{default_clause}\n'
+        'return POSIX path of chosenFolder'
+    )
+    proc = subprocess.run(
+        ["osascript", "-e", script],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=120,
+        check=False,
+    )
+    if proc.returncode != 0:
+        err_text = (proc.stderr or "").strip()
+        # User clicked Cancel (-128) -> return empty string so API reports cancelled=True
+        if "-128" in err_text or "User canceled" in err_text or "用户已取消" in err_text:
+            return ""
+        raise RuntimeError(err_text or "打开 Finder 文件夹选择器失败")
+    return proc.stdout.strip().rstrip("/") or "/"
+
+
 def _open_windows_folder_dialog(initial_dir: str) -> str:
     """Open a foreground Windows folder selection dialog without flashing a console."""
+    if sys.platform == "darwin":
+        return _open_macos_folder_dialog(initial_dir)
     if sys.platform != "win32":
         raise RuntimeError("当前系统不支持图形化目录选择框，请手动输入文件夹路径。")
     ps_script = (
@@ -170,11 +210,13 @@ def _probe_capabilities() -> dict:
                 gpu_name = torch.cuda.get_device_name(0)
         except Exception:
             cuda_available = False
-    hw_detected, hw_name = probe_nvidia_hardware()
+    hw_detected, hw_name = probe_nvidia_hardware() if sys.platform != "darwin" else (False, None)
     if cuda_available and not hw_detected:
         hw_detected = True
         hw_name = hw_name or gpu_name
     return {
+        "platform": sys.platform,
+        "cuda_supported": sys.platform != "darwin",
         "sherpa_onnx_installed": has_sherpa,
         "funasr_installed": has_funasr,
         "modelscope_installed": has_modelscope,
@@ -377,6 +419,61 @@ def create_config_router() -> APIRouter:
             "summary_interval_seconds": c.config.llm.summary_interval_seconds,
             "summary_min_new_turns": c.config.llm.summary_min_new_turns,
         }
+
+    @router.post("/llm/models")
+    async def fetch_llm_models(body: FetchLLMModelsRequest, request: Request) -> dict:
+        c = _get_container(request)
+        base_url = body.base_url.strip()
+        if not base_url:
+            raise HTTPException(status_code=400, detail="请先填写 Base URL")
+
+        existing = c.config.llm.profiles.get(body.profile_name)
+        resolved_key = body.api_key.strip() or (existing.api_key if existing else "")
+        probe_profile = LLMProfileConfig(
+            provider=body.provider,
+            base_url=base_url,
+            api_key=resolved_key,
+            model="",
+        )
+        provider = create_llm_provider(body.provider, probe_profile)
+        try:
+            models = await provider.list_models()  # type: ignore[attr-defined]
+            return {
+                "ok": True,
+                "provider": body.provider,
+                "models": models,
+                "count": len(models),
+            }
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        except httpx.HTTPStatusError as exc:
+            detail_text = ""
+            try:
+                err_json = exc.response.json()
+                if isinstance(err_json, dict):
+                    err_obj = err_json.get("error")
+                    if isinstance(err_obj, dict) and err_obj.get("message"):
+                        detail_text = str(err_obj["message"])
+                    elif err_json.get("detail"):
+                        detail_text = str(err_json["detail"])
+                    elif err_json.get("message"):
+                        detail_text = str(err_json["message"])
+            except Exception:
+                detail_text = ""
+            if not detail_text:
+                detail_text = (exc.response.text or "").strip()[:200]
+            suffix = f": {detail_text}" if detail_text else ""
+            raise HTTPException(
+                status_code=502,
+                detail=f"获取模型列表失败 (HTTP {exc.response.status_code}){suffix}",
+            ) from exc
+        except httpx.RequestError as exc:
+            raise HTTPException(
+                status_code=502,
+                detail=f"获取模型列表失败，无法连接接口地址: {exc}",
+            ) from exc
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=f"获取模型列表失败: {exc}") from exc
 
     @router.post("/llm/test")
     async def test_llm_connection(request: Request) -> dict:
@@ -585,7 +682,7 @@ def create_config_router() -> APIRouter:
                     "sample_rate": d.sample_rate,
                     "is_loopback": d.is_loopback,
                 }
-                for d in list_wasapi_devices()
+                for d in list_audio_devices()
             ]
             return {"devices": devices}
         except Exception as exc:
@@ -633,6 +730,11 @@ def create_config_router() -> APIRouter:
     @router.put("/runtime-mode")
     async def set_runtime_mode(body: UpdateRuntimeModeRequest, request: Request) -> dict:
         c = _get_container(request)
+        if body.mode == "gpu_large" and sys.platform == "darwin":
+            raise HTTPException(
+                status_code=400,
+                detail="macOS 平台不支持 NVIDIA CUDA 独显模式，请使用「通用无独显模式 (CPU ONNX)」或云端 ASR。",
+            )
         caps = _probe_capabilities()
         if body.mode == "gpu_large" and not caps["funasr_installed"]:
             raise HTTPException(
@@ -682,6 +784,11 @@ def create_config_router() -> APIRouter:
         mirror: Literal["cn", "official"] = "cn",
         download_models: bool = True,
     ) -> Response:
+        if sys.platform == "darwin":
+            raise HTTPException(
+                status_code=400,
+                detail="macOS 平台无 NVIDIA CUDA 环境，不支持 install_gpu.bat，请使用通用 CPU ONNX 或云端 ASR。",
+            )
         if is_frozen():
             raise HTTPException(
                 status_code=400,

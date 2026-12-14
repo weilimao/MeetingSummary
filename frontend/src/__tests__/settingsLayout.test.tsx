@@ -1,5 +1,6 @@
 import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { VirtualSearchSelect } from "../components/common/VirtualSearchSelect";
 import { HardwareAsrCard } from "../components/settings/HardwareAsrCard";
 import { LlmSettingsCard } from "../components/settings/LlmSettingsCard";
 import { VOICEPRINT_READING_SCRIPTS, VoiceprintCard } from "../components/settings/VoiceprintCard";
@@ -236,6 +237,159 @@ describe("Settings layout cards", () => {
       expect(
         await screen.findByText("已生效：满 20 条且间隔 150 秒时自动生成增量纪要"),
       ).toBeInTheDocument();
+    });
+
+    it("swaps model and key positions, fetches models, and selects from virtual searchable dropdown", async () => {
+      const onSaveLlm = vi.fn().mockResolvedValue(undefined);
+      const onFetchModels = vi.fn().mockResolvedValue({
+        ok: true,
+        provider: "openai",
+        models: [
+          "gpt-4o-mini",
+          "workbuddy/deepseek-v4.1-flash",
+          "claude-3-7-sonnet",
+          ...Array.from({ length: 500 }, (_, i) => `extra-model-${i}`),
+        ],
+        count: 503,
+      });
+
+      const mockCfg = {
+        llm: {
+          active_profile: "openai_default",
+          summary_interval_seconds: 90,
+          summary_min_new_turns: 12,
+          summary_detail_level: "detailed",
+          detail_level_presets: [],
+          profiles: {
+            openai_default: {
+              provider: "openai",
+              base_url: "http://127.0.0.1:18444/route",
+              model: "gpt-4o-mini",
+              temperature: 0.2,
+              max_tokens: 4096,
+              has_api_key: true,
+              api_key_masked: "sk-1...abcd",
+            },
+          },
+        },
+      } as unknown as AppConfigPayload;
+
+      const { container } = render(
+        <LlmSettingsCard
+          config={mockCfg}
+          summaryDetailLevel="detailed"
+          onSaveLlm={onSaveLlm}
+          onTestLlm={vi.fn()}
+          onFetchModels={onFetchModels}
+          onRevealLlmKey={vi.fn()}
+        />,
+      );
+
+      // Verify Base URL -> API Key -> 模型名称 -> 单次最大输出 order in grid
+      const labels = Array.from(container.querySelectorAll(".settings-form-grid .field-label")).map(
+        (el) => el.textContent?.trim(),
+      );
+      expect(labels).toEqual([
+        "配置档位",
+        "协议类型",
+        "Base URL",
+        "API Key",
+        "模型名称",
+        "单次最大输出（Max Tokens）",
+      ]);
+
+      // Enter a new key and fetch models
+      const keyInput = screen.getByPlaceholderText("已配置 (sk-1...abcd)");
+      fireEvent.change(keyInput, { target: { value: "sk-fresh-key" } });
+      fireEvent.click(screen.getByRole("button", { name: /获取模型/ }));
+
+      await waitFor(() => {
+        expect(onFetchModels).toHaveBeenCalledWith({
+          profile_name: "openai_default",
+          provider: "openai",
+          base_url: "http://127.0.0.1:18444/route",
+          api_key: "sk-fresh-key",
+        });
+      });
+
+      expect(await screen.findByText(/已获取 503 个可用模型/)).toBeInTheDocument();
+
+      // Open dropdown and verify virtual list limits rendered option nodes
+      const modelInput = screen.getByRole("combobox", { name: "模型名称" });
+      fireEvent.focus(modelInput);
+      const renderedOptions = container.querySelectorAll('[role="option"]');
+      expect(renderedOptions.length).toBeGreaterThan(0);
+      expect(renderedOptions.length).toBeLessThan(30);
+
+      // Search filter and select
+      fireEvent.change(modelInput, { target: { value: "deepseek" } });
+      const targetOption = await screen.findByRole("option", {
+        name: "workbuddy/deepseek-v4.1-flash",
+      });
+      fireEvent.click(targetOption);
+
+      expect((modelInput as HTMLInputElement).value).toBe("workbuddy/deepseek-v4.1-flash");
+
+      // Save and verify selected model is submitted
+      fireEvent.click(screen.getByRole("button", { name: /保存并启用/ }));
+      await waitFor(() => {
+        expect(onSaveLlm).toHaveBeenCalledWith(
+          expect.objectContaining({
+            profile_name: "openai_default",
+            base_url: "http://127.0.0.1:18444/route",
+            api_key: "sk-fresh-key",
+            model: "workbuddy/deepseek-v4.1-flash",
+          }),
+        );
+      });
+    });
+  });
+
+  describe("VirtualSearchSelect", () => {
+    it("virtualizes 2000 options on scroll and supports direct custom text input", () => {
+      const manyModels = Array.from({ length: 2000 }, (_, i) => `provider/model-${i}`);
+      const handleChange = vi.fn();
+
+      const { container, rerender } = render(
+        <VirtualSearchSelect
+          value="provider/model-0"
+          onChange={handleChange}
+          options={manyModels}
+          ariaLabel="模型选择器"
+        />,
+      );
+
+      const input = screen.getByRole("combobox", { name: "模型选择器" });
+      fireEvent.focus(input);
+
+      // Only viewport + overscan slice should be mounted in the DOM
+      const initialOptions = container.querySelectorAll('[role="option"]');
+      expect(initialOptions.length).toBeGreaterThan(5);
+      expect(initialOptions.length).toBeLessThan(25);
+      expect(initialOptions[0].getAttribute("data-virtual-index")).toBe("0");
+
+      // Simulate scrolling down to ~1800px (index ~50)
+      const listbox = screen.getByRole("listbox");
+      fireEvent.scroll(listbox, { target: { scrollTop: 1800 } });
+
+      const scrolledOptions = container.querySelectorAll('[role="option"]');
+      const firstVisibleIndex = Number(scrolledOptions[0].getAttribute("data-virtual-index"));
+      expect(firstVisibleIndex).toBeGreaterThan(35);
+      expect(scrolledOptions.length).toBeLessThan(25);
+
+      // Custom typing outside option list updates value immediately
+      fireEvent.change(input, { target: { value: "custom/my-finetuned-llm" } });
+      expect(handleChange).toHaveBeenCalledWith("custom/my-finetuned-llm");
+
+      rerender(
+        <VirtualSearchSelect
+          value="custom/my-finetuned-llm"
+          onChange={handleChange}
+          options={manyModels}
+          ariaLabel="模型选择器"
+        />,
+      );
+      expect(screen.getByText(/使用自定义模型：custom\/my-finetuned-llm/)).toBeInTheDocument();
     });
   });
 });

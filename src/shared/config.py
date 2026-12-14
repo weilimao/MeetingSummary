@@ -43,6 +43,8 @@ class AudioConfig(BaseModel):
     chunk_ms: int = 200
     enable_mic: bool = True
     enable_loopback: bool = True
+    mic_device_name: str = ""
+    loopback_device_name: str = ""
     echo_suppression_ratio: float = 0.85
     vad_min_speech_ms: int = 400
     vad_max_speech_ms: int = 15000

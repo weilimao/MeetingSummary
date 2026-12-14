@@ -56,3 +56,16 @@ func TestBuildEnvInjectsExtrasBeforeShutdownToken(t *testing.T) {
 		t.Fatalf("expected only shutdown token without extras, got %v", got)
 	}
 }
+
+func TestBackendCandidatePathsByOS(t *testing.T) {
+	winPaths := backendCandidatePaths(filepath.Join("C:", "App"), "windows")
+	if len(winPaths) != 2 || filepath.Base(winPaths[0]) != "txhy-server.exe" {
+		t.Fatalf("unexpected windows candidate paths: %v", winPaths)
+	}
+
+	macPaths := backendCandidatePaths("/Applications/AI.app/Contents/MacOS", "darwin")
+	wantFirst := filepath.Join("/Applications/AI.app/Contents/MacOS", "..", "Resources", "backend", "txhy-server")
+	if len(macPaths) != 3 || macPaths[0] != wantFirst {
+		t.Fatalf("expected macOS Resources/backend first, got %v", macPaths)
+	}
+}

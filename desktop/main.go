@@ -10,6 +10,7 @@ import (
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
+	"github.com/wailsapp/wails/v2/pkg/options/mac"
 	"github.com/wailsapp/wails/v2/pkg/options/windows"
 
 	"txhy-meeting-desktop/internal/sidecar"
@@ -81,6 +82,15 @@ func main() {
 			WindowIsTranslucent:  false,
 			DisableWindowIcon:    false,
 			WindowClassName:      windowctl.WindowClassName,
+		},
+		Mac: &mac.Options{
+			TitleBar:             mac.TitleBarDefault(),
+			WebviewIsTransparent: false,
+			WindowIsTranslucent:  false,
+			About: &mac.AboutInfo{
+				Title:   "AI 会议笔记",
+				Message: "本地离线实时转写 · 发言人区分 · AI 会议纪要与问答",
+			},
 		},
 	})
 	if err != nil {

@@ -72,7 +72,13 @@ export function AboutPanel({
               <Tag color="blue" aria-label="当前版本">
                 {version ? `v${version}` : "版本读取中"}
               </Tag>
-              <Tag>{appInfo.runtime === "desktop" ? "Windows 桌面客户端" : "浏览器模式"}</Tag>
+              <Tag>
+                {appInfo.runtime === "desktop"
+                  ? appInfo.platform?.toLowerCase().startsWith("darwin")
+                    ? "macOS 桌面客户端"
+                    : "Windows 桌面客户端"
+                  : "浏览器模式"}
+              </Tag>
               {appInfo.platform ? <Tag>{appInfo.platform}</Tag> : null}
             </Space>
             <Paragraph type="secondary" className="about-subtitle">

@@ -150,12 +150,17 @@ func (a *App) OpenExternalURL(rawURL string) error {
 	return nil
 }
 
-// OpenDataDir opens the active writable data directory in Explorer.
+// OpenDataDir opens the active writable data directory in the OS file manager.
 func (a *App) OpenDataDir() {
 	dataDir := resolveUserDataDir()
 	_ = os.MkdirAll(dataDir, 0o755)
-	if runtime.GOOS == "windows" {
+	switch runtime.GOOS {
+	case "windows":
 		_ = exec.Command("explorer", dataDir).Start()
+	case "darwin":
+		_ = exec.Command("open", dataDir).Start()
+	default:
+		_ = exec.Command("xdg-open", dataDir).Start()
 	}
 }
 
@@ -192,12 +197,27 @@ func resolveUserDataDir() string {
 		return override
 	}
 	var baseDir string
-	if appdata := os.Getenv("APPDATA"); appdata != "" {
-		baseDir = filepath.Join(appdata, "TXHYMeetingSummary")
-	} else if home, err := os.UserHomeDir(); err == nil {
-		baseDir = filepath.Join(home, "AppData", "Roaming", "TXHYMeetingSummary")
-	} else {
-		baseDir = "."
+	switch runtime.GOOS {
+	case "windows":
+		if appdata := os.Getenv("APPDATA"); appdata != "" {
+			baseDir = filepath.Join(appdata, "TXHYMeetingSummary")
+		} else if home, err := os.UserHomeDir(); err == nil {
+			baseDir = filepath.Join(home, "AppData", "Roaming", "TXHYMeetingSummary")
+		} else {
+			baseDir = "."
+		}
+	default:
+		if cfgDir, err := os.UserConfigDir(); err == nil && cfgDir != "" {
+			baseDir = filepath.Join(cfgDir, "TXHYMeetingSummary")
+		} else if home, err := os.UserHomeDir(); err == nil {
+			if runtime.GOOS == "darwin" {
+				baseDir = filepath.Join(home, "Library", "Application Support", "TXHYMeetingSummary")
+			} else {
+				baseDir = filepath.Join(home, ".config", "TXHYMeetingSummary")
+			}
+		} else {
+			baseDir = "."
+		}
 	}
 	locFile := filepath.Join(baseDir, "data_location.json")
 	if raw, err := os.ReadFile(locFile); err == nil {

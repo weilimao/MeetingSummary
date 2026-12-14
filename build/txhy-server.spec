@@ -2,6 +2,7 @@
 """PyInstaller spec for TXHYMeetingSummary headless FastAPI/ASR/MCP sidecar (--onedir)."""
 
 from pathlib import Path
+import sys
 from PyInstaller.utils.hooks import collect_all, collect_submodules
 
 PROJECT_ROOT = Path(SPECPATH).resolve().parent
@@ -27,11 +28,20 @@ hiddenimports = [
     "uvicorn.lifespan.on",
 ]
 
-for pkg in ("sherpa_onnx", "pyaudiowpatch", "_soundfile_data"):
-    pkg_datas, pkg_bins, pkg_hidden = collect_all(pkg)
+audio_pkgs = ("sherpa_onnx", "pyaudiowpatch", "_soundfile_data") if sys.platform == "win32" else ("sherpa_onnx", "sounddevice", "_sounddevice_data", "_soundfile_data")
+for pkg in audio_pkgs:
+    try:
+        pkg_datas, pkg_bins, pkg_hidden = collect_all(pkg)
+    except Exception:
+        continue
     datas += pkg_datas
     binaries += pkg_bins
     hiddenimports += pkg_hidden
+
+if sys.platform == "darwin":
+    tap_helper = PROJECT_ROOT / "build" / "macos" / "txhy-audio-tap"
+    if tap_helper.is_file():
+        binaries.append((str(tap_helper), "."))
 
 hiddenimports += collect_submodules("pydantic")
 

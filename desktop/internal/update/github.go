@@ -79,11 +79,53 @@ func (g *GitHubSource) Latest(ctx context.Context) (*Release, error) {
 	return &rel, nil
 }
 
+func selectDarwinAsset(assets []ReleaseAsset, goarch string) *ReleaseAsset {
+	arch := strings.ToLower(goarch)
+	bestScore := -1
+	var best *ReleaseAsset
+	for i := range assets {
+		name := strings.ToLower(assets[i].Name)
+		if strings.TrimSpace(assets[i].BrowserDownloadURL) == "" {
+			continue
+		}
+		isDMG := strings.HasSuffix(name, ".dmg")
+		hasDarwinTag := strings.Contains(name, "darwin") || strings.Contains(name, "macos") || strings.Contains(name, "mac")
+		isZip := strings.HasSuffix(name, ".zip") && hasDarwinTag
+		if !isDMG && !isZip {
+			continue
+		}
+		hasArch := (arch != "" && strings.Contains(name, arch)) ||
+			(arch == "amd64" && (strings.Contains(name, "x86_64") || strings.Contains(name, "x64"))) ||
+			strings.Contains(name, "universal")
+		score := 0
+		if isDMG {
+			score += 4
+		} else {
+			score += 1
+		}
+		if hasDarwinTag {
+			score += 8
+		}
+		if hasArch {
+			score += 4
+		}
+		if score > bestScore {
+			bestScore = score
+			best = &assets[i]
+		}
+	}
+	return best
+}
+
 // SelectInstallerAsset picks the installer package matching the given OS/arch.
 // Windows prefers "<name>-windows-<arch>-installer.exe" and falls back to any "*installer*.exe".
-// Other platforms currently have no in-app installer, so nil is returned.
+// macOS matches ".dmg" (or macOS ".zip") assets so manual download points directly to the package.
 func SelectInstallerAsset(assets []ReleaseAsset, goos, goarch string) *ReleaseAsset {
-	if goos != "windows" {
+	switch goos {
+	case "darwin":
+		return selectDarwinAsset(assets, goarch)
+	case "windows":
+	default:
 		return nil
 	}
 	arch := strings.ToLower(goarch)

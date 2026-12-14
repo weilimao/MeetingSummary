@@ -1,9 +1,9 @@
-import { ClockCircleOutlined } from "@ant-design/icons";
-import { ApiOutlined, SaveOutlined } from "@ant-design/icons";
+import { ApiOutlined, ClockCircleOutlined, SaveOutlined, SyncOutlined } from "@ant-design/icons";
 import { Button, Card, Input, InputNumber, Select } from "antd";
 import { useEffect, useRef, useState } from "react";
 import type { AppConfigPayload, LLMProviderName } from "../../types/config";
 import type { DetailLevel } from "../../types/meeting";
+import { VirtualSearchSelect } from "../common/VirtualSearchSelect";
 import {
   DEFAULT_INCREMENTAL_INTERVAL_SECONDS,
   DEFAULT_INCREMENTAL_MIN_NEW_TURNS,
@@ -27,6 +27,12 @@ interface LlmSettingsCardProps {
     summary_min_new_turns: number;
   }) => Promise<unknown>;
   onTestLlm: () => Promise<{ ok: boolean; provider: string; model: string; reply: string }>;
+  onFetchModels?: (payload: {
+    profile_name: string;
+    provider: LLMProviderName;
+    base_url: string;
+    api_key: string;
+  }) => Promise<{ ok: boolean; provider: string; models: string[]; count: number }>;
   onRevealLlmKey: (profileName: string) => Promise<{ profile_name: string; api_key: string }>;
 }
 
@@ -36,6 +42,7 @@ export function LlmSettingsCard({
   onSaveLlm,
   onSaveIncrementalSettings,
   onTestLlm,
+  onFetchModels,
   onRevealLlmKey,
 }: LlmSettingsCardProps) {
   const [profileName, setProfileName] = useState("openai_default");
@@ -43,6 +50,8 @@ export function LlmSettingsCard({
   const [provider, setProvider] = useState<LLMProviderName>("openai");
   const [baseUrl, setBaseUrl] = useState("");
   const [model, setModel] = useState("");
+  const [modelsByProfile, setModelsByProfile] = useState<Record<string, string[]>>({});
+  const [fetchingModels, setFetchingModels] = useState(false);
   const [apiKey, setApiKey] = useState("");
   const [apiKeyVisible, setApiKeyVisible] = useState(false);
   const [revealingKey, setRevealingKey] = useState(false);
@@ -143,6 +152,44 @@ export function LlmSettingsCard({
     }
   };
 
+  const handleFetchModels = async () => {
+    const trimmedBaseUrl = baseUrl.trim();
+    if (!trimmedBaseUrl) {
+      setFeedback("请先填写 Base URL 再获取模型列表。");
+      return;
+    }
+    if (!onFetchModels || fetchingModels) return;
+    const requestedProfile = profileName;
+    setFetchingModels(true);
+    setFeedback("正在获取可用模型列表...");
+    try {
+      const res = await onFetchModels({
+        profile_name: requestedProfile,
+        provider,
+        base_url: trimmedBaseUrl,
+        api_key: apiKey,
+      });
+      if (profileNameRef.current !== requestedProfile) return;
+      const list = Array.isArray(res.models) ? res.models : [];
+      setModelsByProfile((prev) => ({ ...prev, [requestedProfile]: list }));
+      if (list.length > 0) {
+        if (!model.trim()) {
+          setModel(list[0]);
+        }
+        setFeedback(`已获取 ${list.length} 个可用模型，可在「模型名称」中搜索或下拉选择。`);
+      } else {
+        setFeedback("接口已响应，但未返回模型列表，请直接手动输入模型名称。");
+      }
+    } catch (err) {
+      if (profileNameRef.current !== requestedProfile) return;
+      setFeedback((err as Error).message);
+    } finally {
+      setFetchingModels(false);
+    }
+  };
+
+  const currentModels = modelsByProfile[profileName] || [];
+
   return (
     <Card title="AI 总结接口配置（OpenAI / Anthropic）">
       <div className="settings-form-grid">
@@ -162,7 +209,10 @@ export function LlmSettingsCard({
           <span className="field-label">协议类型</span>
           <Select
             value={provider}
-            onChange={(val) => setProvider(val as LLMProviderName)}
+            onChange={(val) => {
+              setProvider(val as LLMProviderName);
+              setModelsByProfile((prev) => ({ ...prev, [profileName]: [] }));
+            }}
             options={[
               { label: "openai (/v1/chat/completions)", value: "openai" },
               { label: "anthropic (/v1/messages)", value: "anthropic" },
@@ -180,15 +230,6 @@ export function LlmSettingsCard({
         </div>
 
         <div className="field-block">
-          <span className="field-label">模型名称</span>
-          <Input
-            value={model}
-            onChange={(e) => setModel(e.target.value)}
-            placeholder="gpt-4o-mini / claude-3-5-sonnet-latest"
-          />
-        </div>
-
-        <div className="field-block">
           <span className="field-label">API Key</span>
           <Input.Password
             value={apiKey}
@@ -200,6 +241,35 @@ export function LlmSettingsCard({
             }}
           />
           <span className="field-hint">留空则保持原有密钥不变</span>
+        </div>
+
+        <div className="field-block">
+          <span className="field-label">模型名称</span>
+          <div className="llm-model-field-row">
+            <div className="llm-model-select-wrap">
+              <VirtualSearchSelect
+                value={model}
+                onChange={setModel}
+                options={currentModels}
+                loading={fetchingModels}
+                placeholder="gpt-4o-mini / claude-3-5-sonnet-latest"
+                ariaLabel="模型名称"
+                emptyText="暂无已获取模型，可直接输入或点击右侧「获取模型」"
+              />
+            </div>
+            <Button
+              icon={<SyncOutlined spin={fetchingModels} />}
+              loading={fetchingModels}
+              onClick={handleFetchModels}
+            >
+              获取模型
+            </Button>
+          </div>
+          <span className="field-hint">
+            {currentModels.length > 0
+              ? `已加载 ${currentModels.length} 个模型，支持下拉输入与搜索选择`
+              : "支持直接输入，或填写 Base URL 与 Key 后点击「获取模型」"}
+          </span>
         </div>
 
         <div className="field-block">

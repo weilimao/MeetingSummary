@@ -11,7 +11,7 @@ import time
 from typing import AsyncIterator, Callable, Literal, Optional
 import uuid
 
-from src.core.audio_capture import WindowsDualAudioSource
+from src.core.audio_capture import create_audio_source
 from src.core.meeting_exporter import split_latest_summaries
 from src.core.meeting_pipeline import MeetingPipeline
 from src.core.speech_gate import SileroSpeechGate, is_meaningful_transcript
@@ -77,7 +77,7 @@ class QuickAnswerListener:
         self._pipeline = pipeline
         self._speech_gate = speech_gate
         self._source_factory = loopback_source_factory or (
-            lambda audio_cfg: WindowsDualAudioSource(audio_cfg)
+            lambda audio_cfg: create_audio_source(audio_cfg)
         )
 
         self._lock = threading.Lock()
