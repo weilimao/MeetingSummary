@@ -97,6 +97,11 @@ sequenceDiagram
 - **业务功能概述**: 在 release-notes.md 顶部新增 ### v0.2.0 更新日志（macOS 桌面端、历史记录「告诉 AI」MCP 弹窗、模型列表动态获取与虚拟列表选择组件），同步更新 src/shared/version.py DEFAULT_APP_VERSION、desktop/wails.json productVersion 与 pyproject.toml version 为 0.2.0，并通过 extract_release_notes.ps1 预检验证 GitHub Release 正文提取。
 - **核心入口/代码关联**: `release-notes.md, src/shared/version.py, desktop/wails.json, pyproject.toml, .github/workflows/build.yml`
 
+### v0.2.1 版本元数据对齐与发布日志
+- **实现时间**: 2026-12-14
+- **业务功能概述**: 在 release-notes.md 顶部新增 ### v0.2.1 更新日志（桌面端启动自动更新弹窗与一键下载重启升级），同步更新 src/shared/version.py DEFAULT_APP_VERSION、desktop/wails.json productVersion、pyproject.toml version 与 frontend/package.json version 为 0.2.1，并通过 extract_release_notes.ps1 预检验证 GitHub Release 正文提取。
+- **核心入口/代码关联**: `release-notes.md, src/shared/version.py, desktop/wails.json, pyproject.toml, frontend/package.json, .github/workflows/build.yml`
+
 <!-- FEATURE_LIST_END -->
 
 ---
@@ -133,6 +138,7 @@ sequenceDiagram
 ## 6. 模块变更历史 (Change History)
 
 <!-- MODULE_CHANGELOG_START -->
+- `2026-12-14`: 实现业务功能点【v0.2.1 版本元数据对齐与发布日志】。
 - `2026-12-14`: 实现业务功能点【v0.2.0 版本元数据对齐与发布日志】。
 - `2026-12-14`: 实现业务功能点【macOS 跨平台桌面端与双通道音频兼容】。
 - `2026-12-11`: 实现业务功能点【安装与静默更新自动定位历史安装目录】。

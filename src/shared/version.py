@@ -14,7 +14,7 @@ logger = logging.getLogger(__name__)
 
 # Fallback version for source runs; packaged builds receive the tag version from the desktop shell
 # via TXHY_APP_VERSION (Wails ldflags -> sidecar env), keeping the Git tag as the single source of truth.
-DEFAULT_APP_VERSION = "0.2.0"
+DEFAULT_APP_VERSION = "0.2.1"
 ENV_APP_VERSION = "TXHY_APP_VERSION"
 
 APP_REPO_OWNER = "weilimao"

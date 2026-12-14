@@ -97,10 +97,11 @@ function renderHarness(bridge: DesktopUpdateBridge, options: UseAppUpdaterOption
 
 describe("About page and in-app update flow", () => {
   afterEach(() => {
+    window.localStorage.clear();
     vi.restoreAllMocks();
   });
 
-  it("desktop: check -> download with progress polling -> install", async () => {
+  it("desktop: check -> one-click update and restart auto-installs after download", async () => {
     let statusCalls = 0;
     const bridge: DesktopUpdateBridge = {
       available: true,
@@ -136,12 +137,9 @@ describe("About page and in-app update flow", () => {
     expect(within(dialog).getByText("新增关于页")).toBeInTheDocument();
     expect(screen.getByTestId("badge").textContent).toBe("has-update");
 
-    fireEvent.click(screen.getByRole("button", { name: /立即下载/ }));
+    fireEvent.click(screen.getByRole("button", { name: /立即更新并重启/ }));
     expect(bridge.download).toHaveBeenCalledTimes(1);
-    expect(await screen.findByRole("button", { name: /立即安装/ }, { timeout: 3000 })).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("button", { name: /立即安装/ }));
-    expect(await screen.findByText(/正在启动安装程序，应用即将退出完成升级/)).toBeInTheDocument();
+    expect(await screen.findByText(/正在启动安装程序，应用即将退出完成升级/, {}, { timeout: 3000 })).toBeInTheDocument();
     expect(bridge.install).toHaveBeenCalledTimes(1);
 
     fireEvent.click(screen.getByRole("button", { name: /GitHub 发布页/ }));
@@ -150,7 +148,7 @@ describe("About page and in-app update flow", () => {
     );
   });
 
-  it("desktop: background download re-opens the modal once the installer is ready", async () => {
+  it("desktop: background download cancels auto-install and re-opens the modal once the installer is ready", async () => {
     let statusCalls = 0;
     const bridge: DesktopUpdateBridge = {
       available: true,
@@ -171,17 +169,64 @@ describe("About page and in-app update flow", () => {
       }),
       check: vi.fn(async () => AVAILABLE),
       download: vi.fn(async () => ({ ...AVAILABLE, phase: "downloading" as const })),
-      install: vi.fn(async () => AVAILABLE),
+      install: vi.fn(async () => ({ ...AVAILABLE, phase: "installing" as const, percent: 100 })),
       openUrl: vi.fn(async () => undefined),
     };
     renderHarness(bridge, { autoCheckDelayMs: 0, pollIntervalMs: 30, api: makeApi() });
 
     fireEvent.click(await screen.findByRole("button", { name: /检查更新/ }));
-    fireEvent.click(await screen.findByRole("button", { name: /立即下载/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /立即更新并重启/ }));
     fireEvent.click(await screen.findByRole("button", { name: /后台下载/ }));
     await waitFor(() => expect(screen.queryByRole("button", { name: /后台下载/ })).not.toBeInTheDocument());
 
-    expect(await screen.findByRole("button", { name: /立即安装/ }, { timeout: 3000 })).toBeInTheDocument();
+    const installBtn = await screen.findByRole("button", { name: /立即安装/ }, { timeout: 3000 });
+    expect(bridge.install).not.toHaveBeenCalled();
+    fireEvent.click(installBtn);
+    await waitFor(() => expect(bridge.install).toHaveBeenCalledTimes(1));
+  });
+
+  it("desktop: silent startup check auto-opens modal unless suppressed or skipped", async () => {
+    const bridge: DesktopUpdateBridge = {
+      available: true,
+      getAppInfo: vi.fn(async () => ({
+        version: "0.1.0",
+        repo: "weilimao/MeetingSummary",
+        repo_url: "",
+        releases_url: "",
+        issues_url: "",
+        platform: "windows/amd64",
+        update_supported: true,
+      })),
+      getStatus: vi.fn(async () => makeStatus({})),
+      check: vi.fn(async () => AVAILABLE),
+      download: vi.fn(async () => AVAILABLE),
+      install: vi.fn(async () => AVAILABLE),
+      openUrl: vi.fn(async () => undefined),
+    };
+    const onUpdateFound = vi.fn();
+
+    // 1. Default desktop startup auto-opens modal without calling fallback toast
+    const first = renderHarness(bridge, { autoCheckDelayMs: 10, api: makeApi(), onUpdateFound });
+    const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText("发现新版本 v0.2.0")).toBeInTheDocument();
+    expect(onUpdateFound).not.toHaveBeenCalled();
+
+    // 2. Skipping version suppresses future startup popups for the same version
+    fireEvent.click(within(dialog).getByRole("button", { name: /跳过此版本/ }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    first.unmount();
+
+    const skippedRun = renderHarness(bridge, { autoCheckDelayMs: 10, api: makeApi(), onUpdateFound });
+    await waitFor(() => expect(onUpdateFound).toHaveBeenCalledWith("0.2.0"));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+    skippedRun.unmount();
+
+    // 3. Active meeting recording suppresses popup even when not skipped
+    window.localStorage.clear();
+    onUpdateFound.mockClear();
+    renderHarness(bridge, { autoCheckDelayMs: 10, suppressAutoPopup: true, api: makeApi(), onUpdateFound });
+    await waitFor(() => expect(onUpdateFound).toHaveBeenCalledWith("0.2.0"));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
   });
 
   it("browser: check shows manual download link and release notes modal", async () => {

@@ -33,6 +33,8 @@ export function AppUpdateDialogs({ updater }: UpdaterProps) {
         onClose={updater.closeModal}
         onRetry={() => void updater.checkForUpdates()}
         onDownload={() => void updater.startDownload()}
+        onUpdateAndRestart={() => void updater.startDownloadAndInstall()}
+        onSkipVersion={updater.skipVersion}
         onBackground={updater.runInBackground}
         onInstall={() => void updater.installNow()}
         onOpenExternal={(url) => void updater.openExternal(url)}

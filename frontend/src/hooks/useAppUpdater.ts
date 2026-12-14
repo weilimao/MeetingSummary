@@ -13,12 +13,39 @@ import {
 
 type SystemApiLike = Pick<typeof systemApi, "getAppInfo" | "getReleaseNotes" | "checkUpdate">;
 
+const SKIPPED_VERSION_STORAGE_KEY = "txhy.updater.skippedVersion";
+
+function readSkippedVersion(): string {
+  try {
+    return (window.localStorage.getItem(SKIPPED_VERSION_STORAGE_KEY) || "").trim();
+  } catch {
+    return "";
+  }
+}
+
+function writeSkippedVersion(version: string): void {
+  try {
+    const clean = version.trim();
+    if (clean) {
+      window.localStorage.setItem(SKIPPED_VERSION_STORAGE_KEY, clean);
+    } else {
+      window.localStorage.removeItem(SKIPPED_VERSION_STORAGE_KEY);
+    }
+  } catch {
+    // Ignore storage quota or sandbox restrictions.
+  }
+}
+
 export interface UseAppUpdaterOptions {
   /** Delay before the silent startup check; 0 disables it. */
   autoCheckDelayMs?: number;
   pollIntervalMs?: number;
+  /** Automatically open the update modal when a silent check finds a newer version (defaults to desktop mode). */
+  autoPopupOnUpdate?: boolean;
+  /** Suppress auto-opening the modal (e.g. while a meeting recording is active), falling back to onUpdateFound. */
+  suppressAutoPopup?: boolean;
   api?: SystemApiLike;
-  /** Invoked when a silent (startup) check finds a newer version. */
+  /** Invoked when a silent (startup) check finds a newer version without opening the modal. */
   onUpdateFound?: (version: string) => void;
   /** Browser-mode link opener (desktop uses the bridge so links open in the system browser). */
   openWindow?: (url: string) => void;
@@ -39,14 +66,16 @@ function defaultOpenWindow(url: string) {
 }
 
 export function useAppUpdater(bridge: DesktopUpdateBridge, options: UseAppUpdaterOptions = {}) {
+  const isDesktop = bridge.available;
   const {
     autoCheckDelayMs = UPDATE_AUTO_CHECK_DELAY_MS,
     pollIntervalMs = UPDATE_POLL_INTERVAL_MS,
+    autoPopupOnUpdate = isDesktop,
+    suppressAutoPopup = false,
     api = systemApi,
     onUpdateFound,
     openWindow = defaultOpenWindow,
   } = options;
-  const isDesktop = bridge.available;
 
   const [appInfo, setAppInfo] = useState<AppInfoView>({ ...INITIAL_APP_INFO, runtime: isDesktop ? "desktop" : "browser" });
   const [state, setState] = useState<UpdateViewState>(EMPTY_UPDATE_STATE);
@@ -57,8 +86,13 @@ export function useAppUpdater(bridge: DesktopUpdateBridge, options: UseAppUpdate
 
   const mountedRef = useRef(true);
   const backgroundRef = useRef(false);
+  const autoInstallRef = useRef(false);
   const pollTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const versionRef = useRef("");
+  const autoPopupRef = useRef(autoPopupOnUpdate);
+  autoPopupRef.current = autoPopupOnUpdate;
+  const suppressAutoPopupRef = useRef(suppressAutoPopup);
+  suppressAutoPopupRef.current = suppressAutoPopup;
   const onUpdateFoundRef = useRef(onUpdateFound);
   onUpdateFoundRef.current = onUpdateFound;
 
@@ -75,13 +109,33 @@ export function useAppUpdater(bridge: DesktopUpdateBridge, options: UseAppUpdate
       setState(next);
       if (next.phase !== "downloading") {
         stopPolling();
-        if (next.phase === "downloaded" && backgroundRef.current) {
-          backgroundRef.current = false;
-          setModalOpen(true);
+        if (next.phase === "downloaded") {
+          if (autoInstallRef.current) {
+            autoInstallRef.current = false;
+            backgroundRef.current = false;
+            setModalOpen(true);
+            void bridge
+              .install()
+              .then((inst) => {
+                if (mountedRef.current) setState(fromDesktopStatus(inst, versionRef.current));
+              })
+              .catch((err) => {
+                if (mountedRef.current) {
+                  setState((prev) => ({ ...prev, error: (err as Error).message }));
+                }
+              });
+            return;
+          }
+          if (backgroundRef.current) {
+            backgroundRef.current = false;
+            setModalOpen(true);
+          }
+        } else if (next.phase === "error") {
+          autoInstallRef.current = false;
         }
       }
     },
-    [stopPolling],
+    [bridge, stopPolling],
   );
 
   const startPolling = useCallback(() => {
@@ -157,7 +211,12 @@ export function useAppUpdater(bridge: DesktopUpdateBridge, options: UseAppUpdate
         if (!mountedRef.current) return;
         setState(next);
         if (silent && hasPendingUpdate(next) && next.latestVersion) {
-          onUpdateFoundRef.current?.(next.latestVersion);
+          const isSkipped = readSkippedVersion() === next.latestVersion.trim();
+          if (autoPopupRef.current && !suppressAutoPopupRef.current && !isSkipped) {
+            setModalOpen(true);
+          } else {
+            onUpdateFoundRef.current?.(next.latestVersion);
+          }
         }
       } catch (err) {
         if (!mountedRef.current) return;
@@ -186,19 +245,36 @@ export function useAppUpdater(bridge: DesktopUpdateBridge, options: UseAppUpdate
     return () => clearTimeout(timer);
   }, [autoCheckDelayMs]);
 
-  const startDownload = useCallback(async () => {
-    if (!isDesktop) return;
-    try {
-      const st = await bridge.download();
-      applyDesktopStatus(fromDesktopStatus(st, versionRef.current));
-      if (st.phase === "downloading") startPolling();
-    } catch (err) {
-      setState((prev) => ({ ...prev, phase: "error", error: (err as Error).message }));
-    }
-  }, [applyDesktopStatus, bridge, isDesktop, startPolling]);
+  const startDownload = useCallback(
+    async ({ autoInstall = false }: { autoInstall?: boolean } = {}) => {
+      if (!isDesktop) return;
+      autoInstallRef.current = autoInstall;
+      writeSkippedVersion("");
+      try {
+        const st = await bridge.download();
+        applyDesktopStatus(fromDesktopStatus(st, versionRef.current));
+        if (st.phase === "downloading") startPolling();
+      } catch (err) {
+        autoInstallRef.current = false;
+        setState((prev) => ({ ...prev, phase: "error", error: (err as Error).message }));
+      }
+    },
+    [applyDesktopStatus, bridge, isDesktop, startPolling],
+  );
+
+  const startDownloadAndInstall = useCallback(async () => {
+    await startDownload({ autoInstall: true });
+  }, [startDownload]);
 
   const runInBackground = useCallback(() => {
     backgroundRef.current = true;
+    autoInstallRef.current = false;
+    setModalOpen(false);
+  }, []);
+
+  const skipVersion = useCallback((version: string) => {
+    writeSkippedVersion(version);
+    autoInstallRef.current = false;
     setModalOpen(false);
   }, []);
 
@@ -261,8 +337,10 @@ export function useAppUpdater(bridge: DesktopUpdateBridge, options: UseAppUpdate
     notesLoading,
     checkForUpdates,
     startDownload,
+    startDownloadAndInstall,
     runInBackground,
     installNow,
+    skipVersion,
     openExternal,
     openReleaseNotes,
     closeReleaseNotes: () => setNotesOpen(false),

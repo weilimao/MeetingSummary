@@ -53,6 +53,7 @@ function WorkbenchContent({
   const mergedQa = useMergedAndVoiceQa();
   const floatingMode = useFloatingMode(desktopBridge);
   const updater = useAppUpdater(updateBridge, {
+    suppressAutoPopup: ws.isRunning,
     onUpdateFound: (version) => message.info(`发现新版本 v${version}，可在「关于」页查看并升级`),
   });
   const quickAnswerRoleName = settings.quickAnswerRole.role_name;

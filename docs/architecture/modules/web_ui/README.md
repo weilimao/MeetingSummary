@@ -209,6 +209,11 @@ sequenceDiagram
 - **业务功能概述**: LlmSettingsCard 调换 API Key 与模型名称位置（Base URL + API Key 同行后接模型名称与获取模型按钮）；新增通用 VirtualSearchSelect 组件（固定行高视口切片 + overscan 缓冲，支持直接自定义输入、实时关键词搜索过滤与键盘导航）；后端新增 llm_common.py、OpenAILLMProvider/AnthropicLLMProvider.list_models 与 POST /api/config/llm/models（支持未填 Key 时回退已存密钥，不提前篡改配置），同步重建 frontend/dist。
 - **核心入口/代码关联**: `src/adapters/llm_common.py, src/adapters/llm_openai.py, src/adapters/llm_anthropic.py, src/api/routes_config.py, frontend/src/components/common/VirtualSearchSelect.tsx, frontend/src/components/settings/LlmSettingsCard.tsx, frontend/src/api/configApi.ts, frontend/src/hooks/useAppSettings.ts, frontend/src/styles/settings.css`
 
+### 桌面端启动自动检测弹窗与一键下载重启更新
+- **实现时间**: 2026-12-14
+- **业务功能概述**: useAppUpdater 默认在桌面端启动静默检查发现新版本且未被跳过/未被会议录制抑制时自动弹出 UpdateModal（txhy.updater.skippedVersion 持久化跳过版本），新增 startDownloadAndInstall 与 skipVersion（切后台自动取消自动安装兜底为手动确认）；UpdateModal 提供「跳过此版本」与「立即更新并重启」，下载校验完成后自动调用 bridge.install() 静默升级并重启，同步重建 frontend/dist。
+- **核心入口/代码关联**: `frontend/src/hooks/useAppUpdater.ts, frontend/src/components/about/UpdateModal.tsx, frontend/src/components/about/AppUpdateViews.tsx, frontend/src/App.tsx, frontend/src/__tests__/aboutUpdate.test.tsx`
+
 <!-- FEATURE_LIST_END -->
 
 ---
@@ -223,7 +228,7 @@ sequenceDiagram
 | 前端模块 | `Clipboard & Export` (`copyText`, `copyRichMarkdown`, `downloadMeetingArchive`) | `frontend/src/utils/clipboard.ts` | 剪贴板复制、Blob 下载与导出文件名解析 |
 | 前端模块 | `desktopWindowBridge` (`createDesktopWindowBridge`, `resolveDesktopBridgeCredentials`, `consumeDesktopBridgeCredentials`), `desktopUpdateBridge` (`createDesktopUpdateBridge`), `createDesktopRequester` | `frontend/src/desktop/desktopWindowBridge.ts`, `frontend/src/desktop/desktopUpdateBridge.ts`, `frontend/src/desktop/desktopHttp.ts` | 桌面端 URL hash 窗口控制凭据消费与复用、回环 HTTP 公共请求器、`window` 与 `update` 桌面桥接（浏览器下不可用降级） |
 | 前端模块 | `Clipboard & Export` (`copyText`, `copyRichMarkdown`, `downloadMeetingArchive`) | `frontend/src/utils/clipboard.ts` | 剪贴板复制、Blob 下载与导出文件名解析 |
-| 状态 Hooks | `useMeetingWorkspace` (`closeCurrentMeeting`, `deleteMeetings`, `meeting.title_updated`, `meeting.auto_naming_finished`, `qaMode`, `qaTurns`, `askQuestion`), `useMergedAndVoiceQa`, `useQuickAnswer` (`askQuickAnswer`, `retryQuickAnswer`, `removeCard`), `useFloatingMode`, `useAppSettings`, `useAppUpdater`, `useViewport`, `useSystemTheme` | `frontend/src/hooks/` | 会中/会后状态调度、单次/追问多轮对话历史管理、批量删除清理与单次刷新、AI 快速回答远程监听与文案流调度（含原地重答与单卡清理）、桌面浮窗状态同步与切换、应用版本信息与自动更新状态机（静默检查/轮询/后台下载）、动态时间默认标题与 AI 自动命名 WS 同步（含竞态保护与终态收口兜底）、单场退出复位与 SSE 中止保护、联合问答与语音提问状态、断点和系统主题响应式适配 |
+| 状态 Hooks | `useMeetingWorkspace` (`closeCurrentMeeting`, `deleteMeetings`, `meeting.title_updated`, `meeting.auto_naming_finished`, `qaMode`, `qaTurns`, `askQuestion`), `useMergedAndVoiceQa`, `useQuickAnswer` (`askQuickAnswer`, `retryQuickAnswer`, `removeCard`), `useFloatingMode`, `useAppSettings`, `useAppUpdater` (`startDownloadAndInstall`, `skipVersion`, `suppressAutoPopup`), `useViewport`, `useSystemTheme` | `frontend/src/hooks/` | 会中/会后状态调度、单次/追问多轮对话历史管理、批量删除清理与单次刷新、AI 快速回答远程监听与文案流调度（含原地重答与单卡清理）、桌面浮窗状态同步与切换、应用版本信息与自动更新状态机（启动自动弹窗/跳过版本记忆/一键下载自动静默安装重启/后台下载）、动态时间默认标题与 AI 自动命名 WS 同步（含竞态保护与终态收口兜底）、单场退出复位与 SSE 中止保护、联合问答与语音提问状态、断点和系统主题响应式适配 |
 | 组件与服务入口 | `App`, `TopControlBar`, `buildWorkbenchNavItems`, `TranscriptPanel`, `SummaryPanel`, `SummaryQaPanel`, `SummaryHeaderControls`, `ConfirmGenerateSummaryModal`, `QuickAnswerPanel`, `QuickAnswerCard`, `QuickAnswerFloatingView`, `QuickAnswerRoleModal`, `HistoryPanel`, `HistoryCard`, `ShareMeetingMcpModal`, `ConfirmBatchDeleteModal`, `SettingsPanel`, `LlmSettingsCard`, `VirtualSearchSelect`, `IncrementalTriggerFields`, `VoiceprintCard`, `StorageLocationCard`, `HardwareAsrCard`, `ModelDownloadProgress`, `GpuSetupModal`, `McpGuideCard`, `AboutView`, `AboutPanel`, `UpdateModal`, `ReleaseNotesModal`, `AppUpdateDialogs`, `RenameMeetingModal`, `MergedSummaryModal`, `_resolve_static_root` | `frontend/src/App.tsx`, `frontend/src/components/`, `src/api/server.py` | 全屏双栏/单列响应式工作台、纪要面板多轮追问（单次/追问模式切换与多轮渲染）、「AI 快速回答」独立页签、桌面快捷浮窗视图与角色定位设置、AI 接口虚拟列表模型选择器与动态获取、实时增量触发条件配置（工作台快捷弹窗与设置页复用）、自定义数据与模型存储位置及迁移设置、独显 GPU 安装向导与模型下载实时进度展示、生成完整纪要与历史批量删除二次确认弹窗、「关于」页签与版本更新/日志弹窗、日期分组与等高历史卡片布局、全选切换与批量删除、关键词搜索与含纪要筛选、增量生成开关与停止中反馈、历史批量导入、多选合并与 MCP 指南托管 |
 | 模型列表拉取 | `normalize_models_endpoint`, `extract_model_ids`, `OpenAILLMProvider.list_models`, `AnthropicLLMProvider.list_models`, `fetch_llm_models`, `configApi.fetchLlmModels` | `src/adapters/llm_common.py`, `src/adapters/llm_openai.py`, `src/adapters/llm_anthropic.py`, `src/api/routes_config.py`, `frontend/src/api/configApi.ts`, `frontend/src/hooks/useAppSettings.ts` | 规范化 OpenAI / Anthropic `/models` 端点（含 404 回退与分页/去重），提供 `POST /api/config/llm/models` 支持基于当前 Base URL 与 Key（留空回退已存密钥）动态拉取可用模型列表 |
 | 后端版本与系统接口 | `get_app_version`, `build_app_info`, `load_release_notes`, `AppUpdateChecker`, `GitHubReleaseSource`, `create_system_router` | `src/shared/version.py`, `src/core/app_update.py`, `src/adapters/github_release.py`, `src/api/routes_system.py` | 读取注入版本号与 `release-notes.md`、提供 `/api/system/{app-info,release-notes,update/check}` 供浏览器及调试模式查看版本与检查更新 |
@@ -250,6 +255,7 @@ sequenceDiagram
 ## 6. 模块变更历史 (Change History)
 
 <!-- MODULE_CHANGELOG_START -->
+- `2026-12-14`: 实现业务功能点【桌面端启动自动检测弹窗与一键下载重启更新】。
 - `2026-12-14`: 实现业务功能点【AI 模型列表动态获取与虚拟列表搜索选择组件】。
 - `2026-12-14`: 实现业务功能点【macOS 平台能力探测与界面文案适配】。
 - `2026-12-13`: 实现业务功能点【历史记录「告诉 AI」弹窗与按类型复制 MCP 提示词】。

@@ -14,6 +14,8 @@ interface UpdateModalProps {
   onClose: () => void;
   onRetry: () => void;
   onDownload: () => void;
+  onUpdateAndRestart?: () => void;
+  onSkipVersion?: (version: string) => void;
   onBackground: () => void;
   onInstall: () => void;
   onOpenExternal: (url: string) => void;
@@ -35,6 +37,8 @@ export function UpdateModal({
   onClose,
   onRetry,
   onDownload,
+  onUpdateAndRestart,
+  onSkipVersion,
   onBackground,
   onInstall,
   onOpenExternal,
@@ -120,14 +124,29 @@ export function UpdateModal({
       );
       footer = canAutoInstall
         ? [
+            onSkipVersion && state.latestVersion ? (
+              <Button key="skip" type="text" onClick={() => onSkipVersion(state.latestVersion)}>
+                跳过此版本
+              </Button>
+            ) : null,
             <Button key="later" onClick={onClose}>
               稍后提醒
             </Button>,
-            <Button key="download" type="primary" icon={<CloudDownloadOutlined />} onClick={onDownload}>
-              立即下载
+            <Button
+              key="download"
+              type="primary"
+              icon={<CloudDownloadOutlined />}
+              onClick={onUpdateAndRestart ?? onDownload}
+            >
+              立即更新并重启
             </Button>,
-          ]
+          ].filter(Boolean) as ReactNode[]
         : [
+            onSkipVersion && state.latestVersion ? (
+              <Button key="skip" type="text" onClick={() => onSkipVersion(state.latestVersion)}>
+                跳过此版本
+              </Button>
+            ) : null,
             <Button key="later" onClick={onClose}>
               稍后
             </Button>,
@@ -139,7 +158,7 @@ export function UpdateModal({
             >
               前往下载页
             </Button>,
-          ];
+          ].filter(Boolean) as ReactNode[];
       break;
     case "downloading": {
       const speed = formatSpeed(state.speedBps);
