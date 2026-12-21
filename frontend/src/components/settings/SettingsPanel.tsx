@@ -1,6 +1,8 @@
 import type {
   AppConfigPayload,
   ASRProviderName,
+  AudioDevicePreferences,
+  AudioDevicesListResponse,
   DownloadProgressInfo,
   LLMProviderName,
   RegisteredVoiceprint,
@@ -8,7 +10,8 @@ import type {
   StorageLocationUpdateResult,
   VoiceprintEnrollResult,
 } from "../../types/config";
-import type { DetailLevel } from "../../types/meeting";
+import type { AudioDevicesInfo, DetailLevel } from "../../types/meeting";
+import { AudioDeviceCard } from "./AudioDeviceCard";
 import { HardwareAsrCard } from "./HardwareAsrCard";
 import { LlmSettingsCard } from "./LlmSettingsCard";
 import { StorageLocationCard } from "./StorageLocationCard";
@@ -80,6 +83,11 @@ interface SettingsPanelProps {
     reset_to_default?: boolean;
   }) => Promise<StorageLocationUpdateResult>;
   onStorageChanged?: (res: StorageLocationUpdateResult) => Promise<void> | void;
+  audioDevicesInfo?: AudioDevicesListResponse | null;
+  audioDevicesLoading?: boolean;
+  liveAudioDevices?: AudioDevicesInfo;
+  onRefreshAudioDevices?: () => Promise<AudioDevicesListResponse>;
+  onSaveAudioDevicePreferences?: (patch: Partial<AudioDevicePreferences>) => Promise<void>;
 }
 
 export function SettingsPanel(props: SettingsPanelProps) {
@@ -124,6 +132,17 @@ export function SettingsPanel(props: SettingsPanelProps) {
               onOpenGpuSetup={props.onOpenGpuSetup}
               onSaveAsr={props.onSaveAsr}
             />
+
+            {props.onRefreshAudioDevices && props.onSaveAudioDevicePreferences && (
+              <AudioDeviceCard
+                config={props.config}
+                devicesInfo={props.audioDevicesInfo || null}
+                loading={props.audioDevicesLoading}
+                liveAudioDevices={props.liveAudioDevices}
+                onRefreshDevices={props.onRefreshAudioDevices}
+                onSavePreferences={props.onSaveAudioDevicePreferences}
+              />
+            )}
 
             {props.onUpdateStorageLocation && (
               <StorageLocationCard

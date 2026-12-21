@@ -173,7 +173,10 @@ class AppContainer:
             active_session_getter=lambda: pipeline.active_session,
             summary_updated_publisher=lambda payload: bus.publish("summary.updated", payload),
         )
-        qa_voice_recorder = QaVoiceRecorder(target_sample_rate=cfg.audio.target_sample_rate)
+        qa_voice_recorder = QaVoiceRecorder(
+            target_sample_rate=cfg.audio.target_sample_rate,
+            audio_config=cfg.audio,
+        )
         quick_answer_listener = QuickAnswerListener(
             config=cfg,
             asr_engine=asr,

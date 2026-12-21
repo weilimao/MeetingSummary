@@ -3,13 +3,12 @@
 from __future__ import annotations
 
 import logging
-import sys
 import threading
 import time
-from typing import Any, Optional
+from typing import Optional
 import numpy as np
 
-from src.core.audio_capture import create_audio_source, pcm16_to_mono_float32, resolve_default_wasapi_loopback
+from src.core.audio_capture import create_audio_source
 from src.core.meeting_pipeline import MeetingPipeline
 from src.core.speech_gate import SileroSpeechGate, is_meaningful_transcript
 from src.shared.config import AudioConfig
@@ -26,8 +25,10 @@ class QaVoiceRecorder:
         self,
         target_sample_rate: int = 16000,
         max_duration_seconds: float = 45.0,
+        audio_config: Optional[AudioConfig] = None,
     ) -> None:
         self._target_sample_rate = target_sample_rate
+        self._audio_config = audio_config
         self._max_samples = int(max(5.0, max_duration_seconds) * target_sample_rate)
         self._lock = threading.Lock()
         self._recording = False
@@ -37,8 +38,6 @@ class QaVoiceRecorder:
         self._chunks: list[np.ndarray] = []
         self._total_samples = 0
         self._started_at = 0.0
-        self._pa: Any = None
-        self._stream: Any = None
         self._audio_source: Optional[AudioSource] = None
 
     @property
@@ -71,14 +70,38 @@ class QaVoiceRecorder:
                     "mode": "pipeline_tap",
                 }
 
-            self._open_standalone_stream(channel)
             self._mode = "stream"
             self._recording = True
-            return {
-                "recording": True,
-                "channel": channel.value,
-                "mode": "standalone_stream",
-            }
+
+        # Start standalone capture outside self._lock so immediate callbacks cannot deadlock.
+        try:
+            src = self._create_and_start_standalone_source(channel)
+        except Exception:
+            with self._lock:
+                self._recording = False
+                self._mode = None
+                self._pipeline = None
+                self._audio_source = None
+            raise
+
+        aborted = False
+        with self._lock:
+            if not self._recording:
+                aborted = True
+            else:
+                self._audio_source = src
+        if aborted:
+            try:
+                src.stop()
+            except Exception:
+                logger.exception("Error stopping aborted standalone QA audio source")
+            raise RuntimeError("语音提问录音已取消。")
+
+        return {
+            "recording": True,
+            "channel": channel.value,
+            "mode": "standalone_stream",
+        }
 
     def stop_and_transcribe(
         self,
@@ -132,7 +155,7 @@ class QaVoiceRecorder:
 
     def _stop_and_collect(self) -> tuple[np.ndarray, int, str]:
         with self._lock:
-            if not self._recording and not self._chunks and self._stream is None:
+            if not self._recording and not self._chunks and self._audio_source is None:
                 raise RuntimeError("当前未开启语音提问录音。")
             self._recording = False
             mode = self._mode
@@ -144,11 +167,7 @@ class QaVoiceRecorder:
             self._total_samples = 0
             self._mode = None
             self._pipeline = None
-            stream = self._stream
-            pa = self._pa
             audio_source = self._audio_source
-            self._stream = None
-            self._pa = None
             self._audio_source = None
 
         if mode == "tap" and pipeline is not None:
@@ -158,18 +177,6 @@ class QaVoiceRecorder:
                 audio_source.stop()
             except Exception:
                 logger.exception("Error stopping standalone QA audio source")
-        if stream is not None:
-            try:
-                if stream.is_active():
-                    stream.stop_stream()
-                stream.close()
-            except Exception:
-                logger.exception("Error closing QA voice stream")
-        if pa is not None:
-            try:
-                pa.terminate()
-            except Exception:
-                logger.exception("Error terminating QA PyAudio")
 
         merged = np.concatenate(collected) if collected else np.empty(0, dtype=np.float32)
         return merged, elapsed_ms, channel_value
@@ -190,66 +197,16 @@ class QaVoiceRecorder:
         self._chunks.append(piece.astype(np.float32, copy=False))
         self._total_samples += int(piece.size)
 
-    def _open_standalone_stream(self, channel: AudioChannel) -> None:
-        if sys.platform != "win32":
-            cfg = AudioConfig(
-                target_sample_rate=self._target_sample_rate,
-                chunk_ms=100,
-                enable_mic=(channel == AudioChannel.LOCAL_MIC),
-                enable_loopback=(channel == AudioChannel.REMOTE_LOOPBACK),
-            )
-            src = create_audio_source(cfg)
-            src.start(self._on_tap_chunk)
-            self._audio_source = src
-            return
-
-        import pyaudiowpatch as pyaudio
-
-        pa = pyaudio.PyAudio()
-        try:
-            wasapi_info = pa.get_host_api_info_by_type(pyaudio.paWASAPI)
-            if channel == AudioChannel.REMOTE_LOOPBACK:
-                device_info = resolve_default_wasapi_loopback(pa, wasapi_info)
-                if device_info is None:
-                    raise RuntimeError("未检测到系统扬声器 Loopback 设备，无法监听远程提问。")
-            else:
-                mic_idx = wasapi_info.get("defaultInputDevice", -1)
-                if mic_idx is None or mic_idx < 0:
-                    raise RuntimeError("未检测到默认麦克风设备。")
-                device_info = pa.get_device_info_by_index(mic_idx)
-
-            src_rate = int(device_info["defaultSampleRate"])
-            src_channels = max(1, int(device_info["maxInputChannels"]))
-            frames_per_buffer = max(256, int(src_rate * 0.1))
-
-            def callback(in_data: bytes, _frame_count: int, _time_info: dict, _status: int) -> tuple[None, int]:
-                samples = pcm16_to_mono_float32(
-                    in_data,
-                    channels=src_channels,
-                    src_sample_rate=src_rate,
-                    target_sample_rate=self._target_sample_rate,
-                )
-                with self._lock:
-                    if not self._recording:
-                        return (None, pyaudio.paComplete)
-                    self._append_locked(samples)
-                return (None, pyaudio.paContinue)
-
-            stream = pa.open(
-                format=pyaudio.paInt16,
-                channels=src_channels,
-                rate=src_rate,
-                input=True,
-                input_device_index=int(device_info["index"]),
-                frames_per_buffer=frames_per_buffer,
-                stream_callback=callback,
-            )
-            stream.start_stream()
-            self._pa = pa
-            self._stream = stream
-        except Exception:
-            try:
-                pa.terminate()
-            except Exception:
-                pass
-            raise
+    def _create_and_start_standalone_source(self, channel: AudioChannel) -> AudioSource:
+        base_cfg = self._audio_config or AudioConfig(target_sample_rate=self._target_sample_rate)
+        cfg = base_cfg.model_copy(
+            update={
+                "target_sample_rate": self._target_sample_rate,
+                "chunk_ms": 100,
+                "enable_mic": (channel == AudioChannel.LOCAL_MIC),
+                "enable_loopback": (channel == AudioChannel.REMOTE_LOOPBACK),
+            }
+        )
+        src = create_audio_source(cfg)
+        src.start(self._on_tap_chunk)
+        return src

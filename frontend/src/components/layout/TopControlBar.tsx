@@ -6,13 +6,16 @@ import {
   EditOutlined,
   EyeOutlined,
   PoweroffOutlined,
+  SettingOutlined,
   SoundOutlined,
 } from "@ant-design/icons";
-import { Alert, Button, Input, Segmented, Select, Space, Switch, Tag, Tooltip } from "antd";
+import { Alert, Button, Input, Popover, Segmented, Select, Space, Switch, Tag, Tooltip } from "antd";
 import type { DefaultOptionType } from "antd/es/select";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import type { AudioMeterState } from "../../hooks/useMeetingWorkspace";
 import type {
+  AudioDevicePreferences,
+  AudioDevicesListResponse,
   DownloadProgressInfo,
   GpuModelsStatus,
   LanguagePreset,
@@ -21,6 +24,7 @@ import type {
 } from "../../types/config";
 import type { AudioDevicesInfo, SaveBannerInfo } from "../../types/meeting";
 import { computeRmsPercent } from "../../utils/format";
+import { AudioDeviceFields } from "../settings/AudioDeviceFields";
 import { ModelDownloadProgress } from "../settings/ModelDownloadProgress";
 
 interface TopControlBarProps {
@@ -55,6 +59,12 @@ interface TopControlBarProps {
   loopbackSwitching: boolean;
   onToggleMic: (enabled: boolean) => void;
   onToggleLoopback: (enabled: boolean) => void;
+  audioDevicePreferences?: AudioDevicePreferences;
+  audioDevicesInfo?: AudioDevicesListResponse | null;
+  audioDevicesLoading?: boolean;
+  platform?: string;
+  onRefreshAudioDevices?: () => Promise<AudioDevicesListResponse>;
+  onSaveAudioDevicePreferences?: (patch: Partial<AudioDevicePreferences>) => Promise<void>;
   pipelineError: string;
   onDismissPipelineError: () => void;
   saveBanner: SaveBannerInfo | null;
@@ -101,6 +111,12 @@ export function TopControlBar(props: TopControlBarProps) {
     loopbackSwitching,
     onToggleMic,
     onToggleLoopback,
+    audioDevicePreferences,
+    audioDevicesInfo = null,
+    audioDevicesLoading = false,
+    platform,
+    onRefreshAudioDevices,
+    onSaveAudioDevicePreferences,
     pipelineError,
     onDismissPipelineError,
     saveBanner,
@@ -137,11 +153,45 @@ export function TopControlBar(props: TopControlBarProps) {
     gpuModels !== null &&
     !gpuModels.all_ready;
 
-  const micPct = enableMic && isRunning ? computeRmsPercent(meters.localRms) : 0;
-  const remPct = enableLoopback && isRunning ? computeRmsPercent(meters.remoteRms) : 0;
-  const micVoiced = enableMic && isRunning && meters.localRms >= (meters.threshold || 0.002);
-  const remVoiced = enableLoopback && isRunning && meters.remoteRms >= (meters.threshold || 0.002);
+  const [devicePopoverOpen, setDevicePopoverOpen] = useState(false);
+  const [deviceSaving, setDeviceSaving] = useState(false);
+
+  const micMissingWhileRunning = isRunning && enableMic && !audioDevices.local_mic;
+  const loopbackMissingWhileRunning =
+    isRunning && enableLoopback && !audioDevices.remote_loopback;
+  const micPct = enableMic && isRunning && !micMissingWhileRunning ? computeRmsPercent(meters.localRms) : 0;
+  const remPct =
+    enableLoopback && isRunning && !loopbackMissingWhileRunning
+      ? computeRmsPercent(meters.remoteRms)
+      : 0;
+  const micVoiced =
+    enableMic && isRunning && !micMissingWhileRunning && meters.localRms >= (meters.threshold || 0.002);
+  const remVoiced =
+    enableLoopback &&
+    isRunning &&
+    !loopbackMissingWhileRunning &&
+    meters.remoteRms >= (meters.threshold || 0.002);
   const bothMutedWhileRunning = isRunning && !enableMic && !enableLoopback;
+
+  const loopbackTooltip = !enableLoopback
+    ? "已关闭远端声音监听（不会采集或转写远端参会人声音）"
+    : loopbackMissingWhileRunning
+      ? "未检测到可用远端扬声器 / 耳机 Loopback 设备，请点击右侧「设备」切换或重新连接耳机"
+      : audioDevices.remote_loopback
+        ? audioDevices.remote_loopback_standby
+          ? `远端活跃：${audioDevices.remote_loopback} ｜ 待命双端：${audioDevices.remote_loopback_standby}`
+          : `远端扬声器：${audioDevices.remote_loopback}`
+        : "远端声音已开启";
+
+  const handleSaveDevicesFromPopover = async (patch: Partial<AudioDevicePreferences>) => {
+    if (!onSaveAudioDevicePreferences) return;
+    setDeviceSaving(true);
+    try {
+      await onSaveAudioDevicePreferences(patch);
+    } finally {
+      setDeviceSaving(false);
+    }
+  };
 
   return (
     <header className="top-control-bar">
@@ -230,7 +280,9 @@ export function TopControlBar(props: TopControlBarProps) {
         </div>
       </div>
 
-      <div className="audio-meter-strip">
+      <div
+        className={`audio-meter-strip ${onSaveAudioDevicePreferences ? "has-device-btn" : ""}`}
+      >
         <div className={`meter-cell ${enableMic ? "" : "is-disabled"}`}>
           <Tooltip title={enableMic ? "点击关闭本地麦克风监听" : "点击开启本地麦克风监听"}>
             <Switch
@@ -245,9 +297,11 @@ export function TopControlBar(props: TopControlBarProps) {
             title={
               !enableMic
                 ? "已关闭本地麦克风监听（不会采集或转写本人声音）"
-                : audioDevices.local_mic
-                  ? `麦克风：${audioDevices.local_mic}`
-                  : "本地麦克风已开启"
+                : micMissingWhileRunning
+                  ? "未检测到可用本地麦克风设备，请点击右侧「设备」检查"
+                  : audioDevices.local_mic
+                    ? `麦克风：${audioDevices.local_mic}`
+                    : "本地麦克风已开启"
             }
           >
             <span className="meter-cell-label">
@@ -260,8 +314,16 @@ export function TopControlBar(props: TopControlBarProps) {
               style={{ width: `${micPct}%` }}
             />
           </div>
-          <span className="meter-cell-state">
-            {!enableMic ? "已关闭" : isRunning ? "监听中" : "已开启"}
+          <span
+            className={`meter-cell-state ${micMissingWhileRunning ? "is-warning" : ""}`}
+          >
+            {!enableMic
+              ? "已关闭"
+              : micMissingWhileRunning
+                ? "未检测到设备"
+                : isRunning
+                  ? "监听中"
+                  : "已开启"}
           </span>
         </div>
 
@@ -275,15 +337,7 @@ export function TopControlBar(props: TopControlBarProps) {
               aria-label="远端声音监听开关"
             />
           </Tooltip>
-          <Tooltip
-            title={
-              !enableLoopback
-                ? "已关闭远端声音监听（不会采集或转写远端参会人声音）"
-                : audioDevices.remote_loopback
-                  ? `远端扬声器：${audioDevices.remote_loopback}`
-                  : "远端声音已开启"
-            }
-          >
+          <Tooltip title={loopbackTooltip}>
             <span className="meter-cell-label">
               <SoundOutlined /> 远端声音
             </span>
@@ -294,10 +348,64 @@ export function TopControlBar(props: TopControlBarProps) {
               style={{ width: `${remPct}%` }}
             />
           </div>
-          <span className="meter-cell-state">
-            {!enableLoopback ? "已关闭" : isRunning ? "监听中" : "已开启"}
+          <span
+            className={`meter-cell-state ${loopbackMissingWhileRunning ? "is-warning" : ""}`}
+          >
+            {!enableLoopback
+              ? "已关闭"
+              : loopbackMissingWhileRunning
+                ? "未检测到设备"
+                : isRunning
+                  ? "监听中"
+                  : "已开启"}
           </span>
         </div>
+
+        {onRefreshAudioDevices && onSaveAudioDevicePreferences && (
+          <Popover
+            trigger="click"
+            placement="bottomRight"
+            open={devicePopoverOpen}
+            onOpenChange={(open) => {
+              setDevicePopoverOpen(open);
+              if (open) {
+                onRefreshAudioDevices().catch(() => {});
+              }
+            }}
+            content={
+              <div style={{ width: 320, maxWidth: "82vw" }}>
+                <AudioDeviceFields
+                  compact
+                  preferences={
+                    audioDevicePreferences || { mic_device_name: "", loopback_device_name: "" }
+                  }
+                  devicesInfo={audioDevicesInfo}
+                  loading={audioDevicesLoading}
+                  saving={deviceSaving}
+                  platform={platform}
+                  onRefresh={() => {
+                    onRefreshAudioDevices().catch(() => {});
+                  }}
+                  onChange={(patch) => {
+                    handleSaveDevicesFromPopover(patch).catch(() => {});
+                  }}
+                />
+              </div>
+            }
+          >
+            <Tooltip title="选择麦克风 / 耳机远端声音设备">
+              <Button
+                size="small"
+                type="text"
+                icon={<SettingOutlined />}
+                className="meter-device-btn"
+                aria-label="选择音频设备"
+              >
+                {!isCompact ? "设备" : ""}
+              </Button>
+            </Tooltip>
+          </Popover>
+        )}
       </div>
 
       {bothMutedWhileRunning && (
@@ -305,6 +413,20 @@ export function TopControlBar(props: TopControlBarProps) {
           type="warning"
           showIcon
           title="本地麦克风与远端声音均已关闭，当前处于静音暂停状态；重新开启任一开关即可继续记录"
+        />
+      )}
+
+      {!bothMutedWhileRunning && (loopbackMissingWhileRunning || micMissingWhileRunning) && (
+        <Alert
+          type="warning"
+          showIcon
+          title={
+            loopbackMissingWhileRunning && micMissingWhileRunning
+              ? "未检测到可用的麦克风与远端声音设备，请检查耳机连接或点击「设备」手动选择"
+              : loopbackMissingWhileRunning
+                ? "未检测到可用的远端声音设备，暂无法识别对方发言；请点击「设备」选择耳机/扬声器，重连后将自动恢复"
+                : "未检测到可用的本地麦克风设备，暂无法识别本人发言；请点击「设备」检查"
+          }
         />
       )}
 

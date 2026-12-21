@@ -19,6 +19,7 @@ from pydantic import BaseModel, Field
 from src.api.container import AppContainer
 from src.api.routes_mcp import normalize_mcp_path
 from src.core.audio_capture import list_audio_devices, record_default_mic_sample
+from src.core.windows_audio_endpoints import get_windows_default_endpoints
 from src.core.audio_loader import decode_audio_bytes
 from src.core.mcp_service import MeetingMcpService
 from src.core.storage_migrator import migrate_data_directory, validate_target_directory
@@ -103,6 +104,8 @@ class UpdateSpeakerConfigRequest(BaseModel):
 class UpdateAudioChannelsRequest(BaseModel):
     enable_mic: Optional[bool] = None
     enable_loopback: Optional[bool] = None
+    mic_device_name: Optional[str] = Field(default=None, max_length=256)
+    loopback_device_name: Optional[str] = Field(default=None, max_length=256)
 
 
 class EnrollVoiceprintRequest(BaseModel):
@@ -340,6 +343,10 @@ def create_config_router() -> APIRouter:
                 "enable_mic": c.config.audio.enable_mic,
                 "enable_loopback": c.config.audio.enable_loopback,
             },
+            "audio_device_preferences": {
+                "mic_device_name": c.config.audio.mic_device_name,
+                "loopback_device_name": c.config.audio.loopback_device_name,
+            },
             "quick_answer": {
                 "role_name": c.config.quick_answer.role_name,
                 "role_prompt": c.config.quick_answer.role_prompt,
@@ -570,6 +577,8 @@ def create_config_router() -> APIRouter:
             result = await c.pipeline.set_audio_channels(
                 enable_mic=body.enable_mic,
                 enable_loopback=body.enable_loopback,
+                mic_device_name=body.mic_device_name,
+                loopback_device_name=body.loopback_device_name,
             )
         except (ValueError, RuntimeError) as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
@@ -600,6 +609,7 @@ def create_config_router() -> APIRouter:
                 record_default_mic_sample,
                 body.duration_seconds,
                 c.config.audio.target_sample_rate,
+                c.config.audio.mic_device_name,
             )
             profile = c.speaker_manager.enroll_voiceprint(
                 display_name=body.display_name,
@@ -672,7 +682,8 @@ def create_config_router() -> APIRouter:
         return {"ok": True}
 
     @router.get("/audio-devices")
-    async def get_audio_devices() -> dict:
+    async def get_audio_devices(request: Request) -> dict:
+        c = _get_container(request)
         try:
             devices = [
                 {
@@ -684,9 +695,19 @@ def create_config_router() -> APIRouter:
                 }
                 for d in list_audio_devices()
             ]
-            return {"devices": devices}
+            defaults = get_windows_default_endpoints().to_dict() if sys.platform == "win32" else None
+            return {
+                "platform": sys.platform,
+                "devices": devices,
+                "defaults": defaults,
+                "selected": {
+                    "mic_device_name": c.config.audio.mic_device_name,
+                    "loopback_device_name": c.config.audio.loopback_device_name,
+                },
+                "active_devices": getattr(c.audio_source, "active_devices", {}),
+            }
         except Exception as exc:
-            return {"devices": [], "error": str(exc)}
+            return {"platform": sys.platform, "devices": [], "error": str(exc)}
 
     @router.get("/tmeet")
     async def get_tmeet_status(request: Request) -> dict:

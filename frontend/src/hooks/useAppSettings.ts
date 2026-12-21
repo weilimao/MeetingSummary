@@ -6,6 +6,8 @@ import type {
   AppConfigPayload,
   ASRProviderName,
   AudioChannelsConfig,
+  AudioDevicePreferences,
+  AudioDevicesListResponse,
   DownloadProgressInfo,
   LLMProviderName,
   McpConnectionInfo,
@@ -18,6 +20,8 @@ import type { DetailLevel } from "../types/meeting";
 
 export function useAppSettings() {
   const [config, setConfig] = useState<AppConfigPayload | null>(null);
+  const [audioDevicesInfo, setAudioDevicesInfo] = useState<AudioDevicesListResponse | null>(null);
+  const [audioDevicesLoading, setAudioDevicesLoading] = useState(false);
   const [voiceprints, setVoiceprints] = useState<RegisteredVoiceprint[]>([]);
   const [mcpInfo, setMcpInfo] = useState<McpConnectionInfo | null>(null);
   const [modelDownloading, setModelDownloading] = useState(false);
@@ -344,18 +348,40 @@ export function useAppSettings() {
     );
   }, []);
 
-  const updateAudioChannels = useCallback(async (payload: Partial<AudioChannelsConfig>) => {
-    const res = await configApi.updateAudioChannels(payload);
-    setConfig((prev) =>
-      prev
-        ? {
-            ...prev,
-            audio: { enable_mic: res.enable_mic, enable_loopback: res.enable_loopback },
-          }
-        : prev,
-    );
-    return res;
+  const refreshAudioDevices = useCallback(async () => {
+    setAudioDevicesLoading(true);
+    try {
+      const info = await configApi.getAudioDevices();
+      setAudioDevicesInfo(info);
+      return info;
+    } finally {
+      setAudioDevicesLoading(false);
+    }
   }, []);
+
+  const updateAudioChannels = useCallback(
+    async (payload: Partial<AudioChannelsConfig & AudioDevicePreferences>) => {
+      const res = await configApi.updateAudioChannels(payload);
+      setConfig((prev) =>
+        prev
+          ? {
+              ...prev,
+              audio: { enable_mic: res.enable_mic, enable_loopback: res.enable_loopback },
+              audio_device_preferences: {
+                mic_device_name:
+                  res.mic_device_name ?? prev.audio_device_preferences?.mic_device_name ?? "",
+                loopback_device_name:
+                  res.loopback_device_name ??
+                  prev.audio_device_preferences?.loopback_device_name ??
+                  "",
+              },
+            }
+          : prev,
+      );
+      return res;
+    },
+    [],
+  );
 
   const updateSpeakerSettings = useCallback(
     async (payload: {
@@ -440,6 +466,8 @@ export function useAppSettings() {
 
   return {
     config,
+    audioDevicesInfo,
+    audioDevicesLoading,
     quickAnswerRole,
     voiceprints,
     mcpInfo,
@@ -466,6 +494,7 @@ export function useAppSettings() {
     saveAsrConfig,
     updatePowerThreads,
     syncAudioChannels,
+    refreshAudioDevices,
     updateAudioChannels,
     updateSpeakerSettings,
     updateQuickAnswerRole,

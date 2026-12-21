@@ -3,6 +3,8 @@ import type {
   AppConfigPayload,
   ASRProviderName,
   AudioChannelsConfig,
+  AudioDevicePreferences,
+  AudioDevicesListResponse,
   DownloadProgressInfo,
   GpuModelsStatus,
   LLMProviderName,
@@ -116,10 +118,18 @@ export const configApi = {
     });
   },
 
-  updateAudioChannels(payload: Partial<AudioChannelsConfig>): Promise<{
+  getAudioDevices(): Promise<AudioDevicesListResponse> {
+    return apiJson<AudioDevicesListResponse>("/api/config/audio-devices");
+  },
+
+  updateAudioChannels(
+    payload: Partial<AudioChannelsConfig & AudioDevicePreferences>,
+  ): Promise<{
     ok: boolean;
     enable_mic: boolean;
     enable_loopback: boolean;
+    mic_device_name?: string;
+    loopback_device_name?: string;
     audio_devices?: AudioDevicesInfo;
   }> {
     return apiJson("/api/config/audio", {

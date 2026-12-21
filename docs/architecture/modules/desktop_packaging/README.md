@@ -102,6 +102,11 @@ sequenceDiagram
 - **业务功能概述**: 在 release-notes.md 顶部新增 ### v0.2.1 更新日志（桌面端启动自动更新弹窗与一键下载重启升级），同步更新 src/shared/version.py DEFAULT_APP_VERSION、desktop/wails.json productVersion、pyproject.toml version 与 frontend/package.json version 为 0.2.1，并通过 extract_release_notes.ps1 预检验证 GitHub Release 正文提取。
 - **核心入口/代码关联**: `release-notes.md, src/shared/version.py, desktop/wails.json, pyproject.toml, frontend/package.json, .github/workflows/build.yml`
 
+### v0.2.2 版本元数据对齐与发布日志
+- **实现时间**: 2026-12-21
+- **业务功能概述**: 在 release-notes.md 顶部新增 ### v0.2.2 更新日志（Windows 耳机切换远端声音自动重绑、双端仲裁及音频设备选择与真实状态告警），同步更新 src/shared/version.py DEFAULT_APP_VERSION、desktop/wails.json productVersion、pyproject.toml version 与 frontend/package.json version 为 0.2.2，并通过 extract_release_notes.ps1 预检验证 GitHub Release 正文提取。
+- **核心入口/代码关联**: `release-notes.md, src/shared/version.py, desktop/wails.json, pyproject.toml, frontend/package.json, .github/workflows/build.yml`
+
 <!-- FEATURE_LIST_END -->
 
 ---
@@ -117,7 +122,7 @@ sequenceDiagram
 | 桌面壳与进程守护 | `App` (`OpenDataDir`, `SelectDataDirectory`, `GetDesktopBridge`, `OpenExternalURL`), `sidecar.Manager` (`ResolveBackendExecutable`, `backendCandidatePaths`), `tray.SetupTray`, `singleinstance.TryLock` | `desktop/main.go`, `desktop/app.go`, `desktop/internal/` | Wails v2 桌面窗口（Windows WebView2 / macOS WKWebView）、单实例锁（Named Mutex / `flock`）、系统托盘、`.app/Contents/Resources/backend` 与 `backend\txhy-server.exe` 探测、Finder/Explorer 目录打开及进程组/JobObject 子进程清理 |
 | 浮窗控制与防截屏 | `windowctl.Controller`, `windowctl.WindowController`, `windowctl.CaptureGuard`, `windowctl.Server` (`Mount`) | `desktop/internal/windowctl/` | 127.0.0.1 回环 HTTP 服务（`X-Desktop-Token` + Origin 校验）、`Mount` 扩展路由挂载、保存/恢复窗口几何与置顶、Win10 2004+ `SetWindowDisplayAffinity(0x11)` 及 macOS CGo `NSWindow.sharingType=NSWindowSharingNone` 屏幕共享隐藏 |
 | 自动更新与版本流水线 | `resolveAppVersion`, `update.Manager`, `update.GitHubSource`, `SelectInstallerAsset`, `update.ShellInstaller`, `update.Routes`, `update.OpenURLHandler`, `.github/workflows/build.yml`, `extract_release_notes.ps1` | `desktop/version.go`, `desktop/update_wiring.go`, `desktop/internal/update/`, `.github/workflows/build.yml`, `scripts/extract_release_notes.ps1`, `release-notes.md` | Tag `v*` 自动在 `windows-latest` 与 `macos-latest` 打包并发布 GitHub Release；支持系统代理、GitHub 最新版本检查与按 OS/Arch 匹配 `.exe`/`.dmg`、Windows 静默升级与 macOS 手动下载指引 |
-| 打包构建流水线 | `txhy-server.spec`, `installer.nsi`, `build_desktop.ps1`, `build_desktop.bat`, `build_macos.sh`, `txhy_audio_tap.swift` | `build/txhy-server.spec`, `build/installer.nsi`, `scripts/build_desktop.ps1`, `build_desktop.bat`, `scripts/build_macos.sh`, `scripts/macos/txhy_audio_tap.swift`, `desktop/build/darwin/` | PyInstaller `--onedir` 冻结（按平台条件收集 `pyaudiowpatch`/`sounddevice`）+ Wails + Windows NSIS / macOS `.app` & `.dmg`（含 `Info.plist` 麦克风/系统音频权限声明与可选 CoreAudio Process Tap 助手） |
+| 打包构建流水线 | `txhy-server.spec`, `installer.nsi`, `build_desktop.ps1`, `build_desktop.bat`, `build_macos.sh`, `txhy_audio_tap.swift` | `build/txhy-server.spec`, `build/installer.nsi`, `scripts/build_desktop.ps1`, `build_desktop.bat`, `scripts/build_macos.sh`, `scripts/macos/txhy_audio_tap.swift`, `desktop/build/darwin/` | PyInstaller `--onedir` 冻结（按平台条件收集 `pyaudiowpatch`/`sounddevice`；Windows 双端探测 `src/core/windows_audio_endpoints.py` 为纯 `ctypes` 零新增依赖）+ Wails + Windows NSIS / macOS `.app` & `.dmg`（含 `Info.plist` 麦克风/系统音频权限声明与可选 CoreAudio Process Tap 助手） |
 <!-- SYMBOL_TABLE_END -->
 
 ---
@@ -138,6 +143,7 @@ sequenceDiagram
 ## 6. 模块变更历史 (Change History)
 
 <!-- MODULE_CHANGELOG_START -->
+- `2026-12-21`: 实现业务功能点【v0.2.2 版本元数据对齐与发布日志】。
 - `2026-12-14`: 实现业务功能点【v0.2.1 版本元数据对齐与发布日志】。
 - `2026-12-14`: 实现业务功能点【v0.2.0 版本元数据对齐与发布日志】。
 - `2026-12-14`: 实现业务功能点【macOS 跨平台桌面端与双通道音频兼容】。

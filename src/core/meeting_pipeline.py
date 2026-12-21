@@ -77,6 +77,8 @@ class MeetingPipeline:
         self._last_level_emit_ts = 0.0
         self._tap_lock = threading.Lock()
         self._chunk_taps: dict[str, Callable[[AudioChunk], None]] = {}
+        if hasattr(self._audio_source, "set_on_devices_changed"):
+            self._audio_source.set_on_devices_changed(self._on_audio_devices_changed)
 
     @property
     def active_session(self) -> Optional[MeetingSession]:
@@ -180,6 +182,12 @@ class MeetingPipeline:
             "meeting.status",
             {"meeting_id": session.meeting_id, "status": session.status.value, "title": session.title},
         )
+        initial_warning = getattr(self._audio_source, "last_warning", "")
+        if initial_warning:
+            await self._event_bus.publish(
+                "pipeline.error",
+                {"meeting_id": session.meeting_id, "message": initial_warning},
+            )
         return session
 
     async def stop_meeting(self) -> Optional[MeetingSession]:
@@ -297,39 +305,72 @@ class MeetingPipeline:
         self,
         enable_mic: Optional[bool] = None,
         enable_loopback: Optional[bool] = None,
+        mic_device_name: Optional[str] = None,
+        loopback_device_name: Optional[str] = None,
     ) -> dict:
-        """Update local mic and remote loopback flags, hot-toggling live streams if running."""
+        """Update channel toggles and optional device preferences, hot-reloading live streams."""
+        from src.core.windows_audio_endpoints import normalize_device_preference
+
         prev_mic = self._config.audio.enable_mic
         prev_loopback = self._config.audio.enable_loopback
+        prev_mic_name = self._config.audio.mic_device_name
+        prev_loopback_name = self._config.audio.loopback_device_name
+
         next_mic = prev_mic if enable_mic is None else bool(enable_mic)
         next_loopback = prev_loopback if enable_loopback is None else bool(enable_loopback)
+        next_mic_name = (
+            prev_mic_name if mic_device_name is None else normalize_device_preference(mic_device_name)
+        )
+        next_loopback_name = (
+            prev_loopback_name
+            if loopback_device_name is None
+            else normalize_device_preference(loopback_device_name)
+        )
 
         self._config.audio.enable_mic = next_mic
         self._config.audio.enable_loopback = next_loopback
+        self._config.audio.mic_device_name = next_mic_name
+        self._config.audio.loopback_device_name = next_loopback_name
 
         session = self._active_session
+        devices_changed = (prev_mic_name != next_mic_name) or (prev_loopback_name != next_loopback_name)
         if session is not None and session.status == MeetingStatus.RUNNING:
-            toggles = (
-                (AudioChannel.LOCAL_MIC, prev_mic, next_mic),
-                (AudioChannel.REMOTE_LOOPBACK, prev_loopback, next_loopback),
-            )
-            for channel, prev_val, next_val in toggles:
-                if prev_val == next_val:
-                    continue
-                if hasattr(self._audio_source, "set_channel_enabled"):
-                    try:
-                        self._audio_source.set_channel_enabled(channel, next_val)
-                    except Exception:
-                        if channel == AudioChannel.LOCAL_MIC:
-                            self._config.audio.enable_mic = prev_val
-                        else:
-                            self._config.audio.enable_loopback = prev_val
-                        raise
-                if not next_val:
-                    for seg in self._vad.flush_channel(channel):
-                        self._segment_queue.put(seg)
-                    with self._level_lock:
-                        self._channel_rms[channel.value] = 0.0
+            if devices_changed and hasattr(self._audio_source, "reload_devices"):
+                try:
+                    self._audio_source.reload_devices(
+                        mic_device_name=next_mic_name,
+                        loopback_device_name=next_loopback_name,
+                    )
+                except Exception:
+                    self._config.audio.enable_mic = prev_mic
+                    self._config.audio.enable_loopback = prev_loopback
+                    self._config.audio.mic_device_name = prev_mic_name
+                    self._config.audio.loopback_device_name = prev_loopback_name
+                    raise
+                for seg in self._vad.flush_channel(AudioChannel.REMOTE_LOOPBACK):
+                    self._segment_queue.put(seg)
+            else:
+                toggles = (
+                    (AudioChannel.LOCAL_MIC, prev_mic, next_mic),
+                    (AudioChannel.REMOTE_LOOPBACK, prev_loopback, next_loopback),
+                )
+                for channel, prev_val, next_val in toggles:
+                    if prev_val == next_val:
+                        continue
+                    if hasattr(self._audio_source, "set_channel_enabled"):
+                        try:
+                            self._audio_source.set_channel_enabled(channel, next_val)
+                        except Exception:
+                            if channel == AudioChannel.LOCAL_MIC:
+                                self._config.audio.enable_mic = prev_val
+                            else:
+                                self._config.audio.enable_loopback = prev_val
+                            raise
+                    if not next_val:
+                        for seg in self._vad.flush_channel(channel):
+                            self._segment_queue.put(seg)
+                        with self._level_lock:
+                            self._channel_rms[channel.value] = 0.0
 
             with self._level_lock:
                 level_payload = {
@@ -348,12 +389,41 @@ class MeetingPipeline:
                     "audio_devices": getattr(self._audio_source, "active_devices", {}),
                 },
             )
+            warning = getattr(self._audio_source, "last_warning", "")
+            if warning:
+                await self._event_bus.publish(
+                    "pipeline.error",
+                    {"meeting_id": session.meeting_id, "message": warning},
+                )
 
         return {
             "enable_mic": self._config.audio.enable_mic,
             "enable_loopback": self._config.audio.enable_loopback,
+            "mic_device_name": self._config.audio.mic_device_name,
+            "loopback_device_name": self._config.audio.loopback_device_name,
             "audio_devices": getattr(self._audio_source, "active_devices", {}),
         }
+
+    def _on_audio_devices_changed(self, devices: dict[str, str], warning: str) -> None:
+        session = self._active_session
+        if session is None or session.status != MeetingStatus.RUNNING:
+            return
+        for seg in self._vad.flush_channel(AudioChannel.REMOTE_LOOPBACK):
+            self._segment_queue.put(seg)
+        self._event_bus.publish_threadsafe(
+            "audio.channels",
+            {
+                "meeting_id": session.meeting_id,
+                "enable_mic": self._config.audio.enable_mic,
+                "enable_loopback": self._config.audio.enable_loopback,
+                "audio_devices": devices,
+            },
+        )
+        if warning:
+            self._event_bus.publish_threadsafe(
+                "pipeline.error",
+                {"meeting_id": session.meeting_id, "message": warning},
+            )
 
     def _on_audio_chunk(self, chunk: AudioChunk) -> None:
         if chunk.channel == AudioChannel.LOCAL_MIC and not self._config.audio.enable_mic:

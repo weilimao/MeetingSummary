@@ -138,6 +138,20 @@ function WorkbenchContent({
     }
   };
 
+  const handleSaveAudioDevicePreferences = async (patch: {
+    mic_device_name?: string;
+    loopback_device_name?: string;
+  }) => {
+    try {
+      const res = await settings.updateAudioChannels(patch);
+      if (res.audio_devices) ws.setAudioDevices(res.audio_devices);
+      message.success(ws.isRunning ? "已切换音频设备并热生效" : "已保存音频设备偏好");
+    } catch (err) {
+      message.error(`切换音频设备失败：${(err as Error).message}`);
+      throw err;
+    }
+  };
+
   const handleSwitchMode = async (mode: "light_cpu" | "gpu_large") => {
     if (mode === "gpu_large" && settings.config && !settings.config.capabilities.funasr_installed) {
       setGpuSetupOpen(true);
@@ -469,6 +483,12 @@ function WorkbenchContent({
         loopbackSwitching={loopbackSwitching}
         onToggleMic={handleToggleMic}
         onToggleLoopback={handleToggleLoopback}
+        audioDevicePreferences={settings.config?.audio_device_preferences}
+        audioDevicesInfo={settings.audioDevicesInfo}
+        audioDevicesLoading={settings.audioDevicesLoading}
+        platform={settings.config?.capabilities?.platform}
+        onRefreshAudioDevices={settings.refreshAudioDevices}
+        onSaveAudioDevicePreferences={handleSaveAudioDevicePreferences}
         pipelineError={ws.pipelineError}
         onDismissPipelineError={() => ws.setPipelineError("")}
         saveBanner={ws.saveBanner}
@@ -662,6 +682,11 @@ function WorkbenchContent({
             onImportVoiceprint={settings.importVoiceprint}
             onDeleteVoiceprint={settings.deleteVoiceprint}
             onUpdateStorageLocation={settings.updateStorageLocation}
+            audioDevicesInfo={settings.audioDevicesInfo}
+            audioDevicesLoading={settings.audioDevicesLoading}
+            liveAudioDevices={ws.audioDevices}
+            onRefreshAudioDevices={settings.refreshAudioDevices}
+            onSaveAudioDevicePreferences={handleSaveAudioDevicePreferences}
             onStorageChanged={async (res) => {
               ws.closeCurrentMeeting({ preserveQa: false });
               await ws.refreshHistoryList();

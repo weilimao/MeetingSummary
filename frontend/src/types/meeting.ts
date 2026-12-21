@@ -63,6 +63,7 @@ export interface MeetingSummary {
 export interface AudioDevicesInfo {
   local_mic?: string;
   remote_loopback?: string;
+  remote_loopback_standby?: string;
 }
 
 export interface ActiveMeetingResponse {

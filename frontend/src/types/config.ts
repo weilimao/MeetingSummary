@@ -98,6 +98,44 @@ export interface AudioChannelsConfig {
   enable_loopback: boolean;
 }
 
+export interface AudioDevicePreferences {
+  mic_device_name: string;
+  loopback_device_name: string;
+}
+
+export interface AudioDeviceEntry {
+  index: number;
+  name: string;
+  channels: number;
+  sample_rate: number;
+  is_loopback: boolean;
+}
+
+export interface AudioDefaultEndpointRef {
+  endpoint_id: string;
+  name: string;
+}
+
+export interface AudioDefaultEndpoints {
+  console_output: AudioDefaultEndpointRef | null;
+  comm_output: AudioDefaultEndpointRef | null;
+  console_input: AudioDefaultEndpointRef | null;
+  comm_input: AudioDefaultEndpointRef | null;
+}
+
+export interface AudioDevicesListResponse {
+  platform?: string;
+  devices: AudioDeviceEntry[];
+  defaults?: AudioDefaultEndpoints | null;
+  selected?: AudioDevicePreferences;
+  active_devices?: {
+    local_mic?: string;
+    remote_loopback?: string;
+    remote_loopback_standby?: string;
+  };
+  error?: string;
+}
+
 export interface QuickAnswerRoleConfig {
   role_name: string;
   role_prompt: string;
@@ -164,6 +202,7 @@ export interface AppConfigPayload {
     registry_match_threshold: number;
   };
   audio?: AudioChannelsConfig;
+  audio_device_preferences?: AudioDevicePreferences;
   quick_answer?: QuickAnswerRoleConfig;
   storage?: StorageLocationInfo;
 }

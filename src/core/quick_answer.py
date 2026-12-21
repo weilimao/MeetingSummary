@@ -77,7 +77,10 @@ class QuickAnswerListener:
         self._pipeline = pipeline
         self._speech_gate = speech_gate
         self._source_factory = loopback_source_factory or (
-            lambda audio_cfg: create_audio_source(audio_cfg)
+            lambda audio_cfg: create_audio_source(
+                audio_cfg,
+                on_devices_changed=self._on_standalone_devices_changed,
+            )
         )
 
         self._lock = threading.Lock()
@@ -165,6 +168,13 @@ class QuickAnswerListener:
 
         self._idle_task = asyncio.create_task(self._idle_flush_loop())
         status = self.get_status()
+        initial_warning = (
+            getattr(self._standalone_source, "last_warning", "")
+            if self._standalone_source is not None
+            else ""
+        )
+        if initial_warning:
+            status["error"] = initial_warning
         await self._event_bus.publish("quick_answer.status", status)
         return status
 
@@ -212,6 +222,18 @@ class QuickAnswerListener:
         status = self.get_status()
         await self._event_bus.publish("quick_answer.status", status)
         return status
+
+    def _on_standalone_devices_changed(self, devices: dict[str, str], warning: str) -> None:
+        if not self._listening or self._mode != "standalone_stream":
+            return
+        payload: dict = {
+            "listening": self._listening,
+            "mode": self._mode,
+            "audio_devices": devices,
+        }
+        if warning:
+            payload["error"] = warning
+        self._event_bus.publish_threadsafe("quick_answer.status", payload)
 
     def _on_audio_chunk(self, chunk: AudioChunk) -> None:
         if not self._listening or chunk.channel != AudioChannel.REMOTE_LOOPBACK:

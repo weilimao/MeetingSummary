@@ -109,11 +109,21 @@ body,
 .audio-meter-strip {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
+  align-items: center;
   gap: 16px;
   padding: 6px 12px;
   border-radius: 8px;
   border: 1px solid var(--border-color);
   background: var(--bg-subtle);
+}
+
+.audio-meter-strip.has-device-btn {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
+}
+
+.meter-device-btn {
+  color: var(--text-secondary);
+  white-space: nowrap;
 }
 
 .meter-cell {
@@ -142,6 +152,11 @@ body,
   font-size: 11px;
   color: var(--text-tertiary);
   white-space: nowrap;
+}
+
+.meter-cell-state.is-warning {
+  color: #d46b08;
+  font-weight: 500;
 }
 
 .meter-track {
@@ -489,8 +504,13 @@ body,
 
   .settings-form-grid,
   .mode-card-grid,
-  .audio-meter-strip {
+  .audio-meter-strip,
+  .audio-meter-strip.has-device-btn {
     grid-template-columns: 1fr;
+  }
+
+  .meter-device-btn {
+    justify-self: end;
   }
 
   .turn-bubble {
