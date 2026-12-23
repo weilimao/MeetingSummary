@@ -128,7 +128,7 @@ def _rewrite_migrated_config(src_cfg: Path, dst_cfg: Path, source_dir: Path, tag
 
     storage = loaded.get("storage")
     if isinstance(storage, dict):
-        for key in ("db_path", "export_dir"):
+        for key in ("db_path", "export_dir", "audio_dir"):
             if storage.get(key):
                 storage[key] = to_portable_data_path(storage[key], source_dir)
     asr = loaded.get("asr")

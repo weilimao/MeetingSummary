@@ -2,17 +2,21 @@ import { apiJson } from "./httpClient";
 import type {
   AppConfigPayload,
   ASRProviderName,
+  AudioBitratePreset,
   AudioChannelsConfig,
   AudioDevicePreferences,
   AudioDevicesListResponse,
   DownloadProgressInfo,
   GpuModelsStatus,
+  GpuRuntimeStatus,
   LLMProviderName,
   LocalModelsStatus,
   McpConnectionInfo,
   RegisteredVoiceprint,
   RuntimeMode,
   StorageLocationUpdateResult,
+  TurnAudioCleanupResult,
+  TurnAudioStoragePayload,
   VoiceprintEnrollResult,
 } from "../types/config";
 import type { AudioDevicesInfo, DetailLevel } from "../types/meeting";
@@ -177,6 +181,50 @@ export const configApi = {
     }`;
   },
 
+  getGpuRuntimeStatus(): Promise<GpuRuntimeStatus> {
+    return apiJson<GpuRuntimeStatus>("/api/config/gpu/runtime/status");
+  },
+
+  updateGpuRuntimeLocation(payload: {
+    runtime_dir: string;
+    reset_to_default?: boolean;
+  }): Promise<GpuRuntimeStatus & { ok: boolean }> {
+    return apiJson("/api/config/gpu/runtime/location", {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  installGpuRuntime(payload: {
+    mirror: "cn" | "official";
+    download_models: boolean;
+    runtime_dir?: string;
+  }): Promise<{
+    started: boolean;
+    installing: boolean;
+    runtime_dir?: string;
+    message: string;
+    progress?: DownloadProgressInfo | null;
+  }> {
+    return apiJson("/api/config/gpu/runtime/install", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  cancelGpuRuntimeInstall(): Promise<{ ok: boolean; cancelled: boolean; installing: boolean }> {
+    return apiJson("/api/config/gpu/runtime/cancel", { method: "POST" });
+  },
+
+  uninstallGpuRuntime(): Promise<{
+    ok: boolean;
+    removed: boolean;
+    runtime_dir: string;
+    switched_to_cpu: boolean;
+  }> {
+    return apiJson("/api/config/gpu/runtime", { method: "DELETE" });
+  },
+
   listVoiceprints(): Promise<{ voiceprints: RegisteredVoiceprint[] }> {
     return apiJson("/api/config/voiceprints");
   },
@@ -228,6 +276,31 @@ export const configApi = {
   }): Promise<StorageLocationUpdateResult> {
     return apiJson<StorageLocationUpdateResult>("/api/config/storage", {
       method: "PUT",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  getTurnAudioStorage(): Promise<TurnAudioStoragePayload> {
+    return apiJson<TurnAudioStoragePayload>("/api/storage/audio");
+  },
+
+  updateTurnAudioStorage(payload: {
+    enable_turn_audio?: boolean;
+    audio_bitrate_preset?: AudioBitratePreset;
+    audio_retention_days?: number;
+  }): Promise<TurnAudioStoragePayload> {
+    return apiJson<TurnAudioStoragePayload>("/api/storage/audio", {
+      method: "PUT",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  cleanupTurnAudioStorage(payload: {
+    older_than_days?: number;
+    delete_all?: boolean;
+  }): Promise<TurnAudioCleanupResult> {
+    return apiJson<TurnAudioCleanupResult>("/api/storage/audio/cleanup", {
+      method: "POST",
       body: JSON.stringify(payload),
     });
   },

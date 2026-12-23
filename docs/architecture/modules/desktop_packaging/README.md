@@ -107,6 +107,16 @@ sequenceDiagram
 - **业务功能概述**: 在 release-notes.md 顶部新增 ### v0.2.2 更新日志（Windows 耳机切换远端声音自动重绑、双端仲裁及音频设备选择与真实状态告警），同步更新 src/shared/version.py DEFAULT_APP_VERSION、desktop/wails.json productVersion、pyproject.toml version 与 frontend/package.json version 为 0.2.2，并通过 extract_release_notes.ps1 预检验证 GitHub Release 正文提取。
 - **核心入口/代码关联**: `release-notes.md, src/shared/version.py, desktop/wails.json, pyproject.toml, frontend/package.json, .github/workflows/build.yml`
 
+### 桌面端按需独立下载安装 GPU 运行模块与子进程 IPC
+- **实现时间**: 2026-12-21
+- **业务功能概述**: 保持主安装包轻量化，新增外置受管 GPU 运行时（gpu_runtime_paths / gpu_worker_script / gpu_runtime_bootstrap / gpu_runtime_installer）支持在用户可写目录免 Admin/免 Conda 一键下载便携 Python 3.12 Embeddable、PyTorch cu128（含 RTX 50 系列 sm_120 内核冒烟校验）、FunASR 与 ModelScope 及可选大模型权重，支持国内/官方多镜像回退、实时进度、取消与标记文件防误删卸载；新增 gpu_worker_client（RemoteFunASREngine / RemoteCamPlusPlusEngine）经 127.0.0.1 随机端口与 X-Worker-Token 通信并随 JobObject/shutdown 自动释放显存；routes_gpu_runtime 暴露 /api/config/gpu/runtime/*。
+- **核心入口/代码关联**: `src/shared/gpu_runtime_paths.py, src/shared/gpu_worker_script.py, src/shared/gpu_runtime_bootstrap.py, src/shared/gpu_runtime_installer.py, src/adapters/gpu_worker_client.py, src/api/routes_gpu_runtime.py, src/api/container.py, src/api/routes_config.py, src/api/server.py`
+
+### storage.audio_dir 路径隔离与目录迁移适配
+- **实现时间**: 2026-12-23
+- **业务功能概述**: StorageConfig 新增 audio_dir/enable_turn_audio/audio_bitrate_preset/audio_retention_days（默认关闭），并在 normalize_config_paths、save_config 与 storage_migrator._rewrite_migrated_config 中补齐 audio_dir 相对路径解析与归一化；零新增第三方依赖，PyInstaller _soundfile_data 原生兼容 Windows/macOS。
+- **核心入口/代码关联**: `src/shared/config.py, src/core/storage_migrator.py, config.example.yaml`
+
 <!-- FEATURE_LIST_END -->
 
 ---
@@ -117,12 +127,13 @@ sequenceDiagram
 | :--- | :--- | :--- | :--- |
 <!-- SYMBOL_TABLE_START -->
 | 路径隔离与目录指针 | `is_frozen`, `get_bundle_root`, `get_default_data_root`, `get_data_root`, `load_custom_data_dir`, `save_custom_data_dir`, `to_portable_data_path`, `ensure_user_config_file` | `src/shared/paths.py`, `src/shared/config.py` | 分离只读资源目录（`_MEIPASS`）与可写用户目录（Windows `%APPDATA%` / macOS `~/Library/Application Support`），支持 `data_location.json` 自定义存储目录持久化及 `config.yaml` 相对路径还原 |
-| 数据迁移与热切换 | `validate_target_directory`, `migrate_data_directory`, `AppContainer.rebuild_for_data_directory`, `SqliteStorageRepo.checkpoint`, `update_storage_location`, `browse_storage_directory` | `src/core/storage_migrator.py`, `src/api/container.py`, `src/adapters/sqlite_repo.py`, `src/api/routes_config.py` | 执行 SQLite WAL `checkpoint` 落盘后安全迁移 `config.yaml`、`data/` 与 `models/`，校验权限与父子目录冲突并保持 `EventBus` 原地热切换容器 |
+| 数据迁移与热切换 | `validate_target_directory`, `migrate_data_directory`, `AppContainer.rebuild_for_data_directory`, `SqliteStorageRepo.checkpoint`, `update_storage_location`, `browse_storage_directory` | `src/core/storage_migrator.py`, `src/api/container.py`, `src/adapters/sqlite_repo.py`, `src/api/routes_config.py` | 执行 SQLite WAL `checkpoint` 落盘后安全迁移 `config.yaml`（含 `storage.audio_dir` 归一化）、`data/` 与 `models/`，校验权限与父子目录冲突并保持 `EventBus` 原地热切换容器 |
 | 后端 CLI 与优雅停机 | `build_arg_parser`, `main`, `graceful_shutdown` (`POST /api/system/shutdown`) | `main.py`, `src/api/server.py` | 支持 `--host`/`--port`/`--mcp-stdio` 子命令、无黑窗日志重定向及受 `TXHY_SHUTDOWN_TOKEN` 校验的优雅停机 |
 | 桌面壳与进程守护 | `App` (`OpenDataDir`, `SelectDataDirectory`, `GetDesktopBridge`, `OpenExternalURL`), `sidecar.Manager` (`ResolveBackendExecutable`, `backendCandidatePaths`), `tray.SetupTray`, `singleinstance.TryLock` | `desktop/main.go`, `desktop/app.go`, `desktop/internal/` | Wails v2 桌面窗口（Windows WebView2 / macOS WKWebView）、单实例锁（Named Mutex / `flock`）、系统托盘、`.app/Contents/Resources/backend` 与 `backend\txhy-server.exe` 探测、Finder/Explorer 目录打开及进程组/JobObject 子进程清理 |
 | 浮窗控制与防截屏 | `windowctl.Controller`, `windowctl.WindowController`, `windowctl.CaptureGuard`, `windowctl.Server` (`Mount`) | `desktop/internal/windowctl/` | 127.0.0.1 回环 HTTP 服务（`X-Desktop-Token` + Origin 校验）、`Mount` 扩展路由挂载、保存/恢复窗口几何与置顶、Win10 2004+ `SetWindowDisplayAffinity(0x11)` 及 macOS CGo `NSWindow.sharingType=NSWindowSharingNone` 屏幕共享隐藏 |
 | 自动更新与版本流水线 | `resolveAppVersion`, `update.Manager`, `update.GitHubSource`, `SelectInstallerAsset`, `update.ShellInstaller`, `update.Routes`, `update.OpenURLHandler`, `.github/workflows/build.yml`, `extract_release_notes.ps1` | `desktop/version.go`, `desktop/update_wiring.go`, `desktop/internal/update/`, `.github/workflows/build.yml`, `scripts/extract_release_notes.ps1`, `release-notes.md` | Tag `v*` 自动在 `windows-latest` 与 `macos-latest` 打包并发布 GitHub Release；支持系统代理、GitHub 最新版本检查与按 OS/Arch 匹配 `.exe`/`.dmg`、Windows 静默升级与 macOS 手动下载指引 |
 | 打包构建流水线 | `txhy-server.spec`, `installer.nsi`, `build_desktop.ps1`, `build_desktop.bat`, `build_macos.sh`, `txhy_audio_tap.swift` | `build/txhy-server.spec`, `build/installer.nsi`, `scripts/build_desktop.ps1`, `build_desktop.bat`, `scripts/build_macos.sh`, `scripts/macos/txhy_audio_tap.swift`, `desktop/build/darwin/` | PyInstaller `--onedir` 冻结（按平台条件收集 `pyaudiowpatch`/`sounddevice`；Windows 双端探测 `src/core/windows_audio_endpoints.py` 为纯 `ctypes` 零新增依赖）+ Wails + Windows NSIS / macOS `.app` & `.dmg`（含 `Info.plist` 麦克风/系统音频权限声明与可选 CoreAudio Process Tap 助手） |
+| 外置受管 GPU 运行时 | `check_runtime_path_health`, `save_custom_gpu_runtime_dir`, `write_worker_script`, `patch_embeddable_pth`, `resolve_pip_wheel_url`, `run_managed_precache`, `GpuRuntimeInstaller`, `GpuWorkerManager`, `RemoteFunASREngine`, `RemoteCamPlusPlusEngine`, `create_gpu_runtime_router` | `src/shared/gpu_runtime_paths.py`, `src/shared/gpu_worker_script.py`, `src/shared/gpu_runtime_bootstrap.py`, `src/shared/gpu_runtime_installer.py`, `src/adapters/gpu_worker_client.py`, `src/api/routes_gpu_runtime.py` | 桌面端安装后按需下载便携 Python 3.12 + PyTorch `cu128`（含 `sm_120` 冒烟校验）+ FunASR/ModelScope 至可写目录（升级主程序不丢失），通过 `127.0.0.1` 随机端口 + `X-Worker-Token` 进程隔离执行 ASR 与 CAM++ 声纹推理 |
 <!-- SYMBOL_TABLE_END -->
 
 ---
@@ -143,6 +154,8 @@ sequenceDiagram
 ## 6. 模块变更历史 (Change History)
 
 <!-- MODULE_CHANGELOG_START -->
+- `2026-12-23`: 实现业务功能点【storage.audio_dir 路径隔离与目录迁移适配】。
+- `2026-12-21`: 实现业务功能点【桌面端按需独立下载安装 GPU 运行模块与子进程 IPC】。
 - `2026-12-21`: 实现业务功能点【v0.2.2 版本元数据对齐与发布日志】。
 - `2026-12-14`: 实现业务功能点【v0.2.1 版本元数据对齐与发布日志】。
 - `2026-12-14`: 实现业务功能点【v0.2.0 版本元数据对齐与发布日志】。

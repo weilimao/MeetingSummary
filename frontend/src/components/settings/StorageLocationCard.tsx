@@ -2,7 +2,9 @@ import { FolderOpenOutlined, RollbackOutlined, SaveOutlined } from "@ant-design/
 import { Alert, Button, Card, Checkbox, Input, Space, Tag, Typography } from "antd";
 import { useEffect, useState } from "react";
 import { configApi } from "../../api/configApi";
+import type { TurnAudioStorageController } from "../../hooks/useTurnAudioStorage";
 import type { AppConfigPayload, StorageLocationUpdateResult } from "../../types/config";
+import { TurnAudioStorageSection } from "./TurnAudioStorageSection";
 
 interface StorageLocationCardProps {
   config: AppConfigPayload | null;
@@ -12,6 +14,8 @@ interface StorageLocationCardProps {
     reset_to_default?: boolean;
   }) => Promise<StorageLocationUpdateResult>;
   onStorageChanged?: (res: StorageLocationUpdateResult) => Promise<void> | void;
+  turnAudioStorage?: TurnAudioStorageController;
+  onNotifySuccess?: (msg: string) => void;
 }
 
 type WailsDesktopBridge = {
@@ -35,6 +39,8 @@ export function StorageLocationCard({
   config,
   onUpdateStorageLocation,
   onStorageChanged,
+  turnAudioStorage,
+  onNotifySuccess,
 }: StorageLocationCardProps) {
   const storage = config?.storage;
   const currentDir = storage?.data_dir || "";
@@ -185,6 +191,13 @@ export function StorageLocationCard({
 
         {feedback && <Alert type="success" showIcon title={feedback} />}
         {errorMsg && <Alert type="error" showIcon title={errorMsg} />}
+
+        {turnAudioStorage && (
+          <TurnAudioStorageSection
+            controller={turnAudioStorage}
+            onNotifySuccess={onNotifySuccess}
+          />
+        )}
       </Space>
     </Card>
   );

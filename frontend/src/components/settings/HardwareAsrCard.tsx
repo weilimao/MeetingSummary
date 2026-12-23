@@ -17,7 +17,7 @@ interface HardwareAsrCardProps {
   gpuModelsStatusNote?: string;
   gpuModelDownloading?: boolean;
   gpuModelProgress?: DownloadProgressInfo | null;
-  onSwitchRuntimeMode: (mode: RuntimeMode) => Promise<void>;
+  onSwitchRuntimeMode: (mode: RuntimeMode) => Promise<boolean | void>;
   onUpdatePowerThreads: (threads: number) => Promise<void>;
   onDownloadModels: () => Promise<void>;
   onDownloadGpuModels?: () => Promise<void>;
@@ -73,16 +73,19 @@ export function HardwareAsrCard(props: HardwareAsrCardProps) {
   const isFrozenDesktop = Boolean(caps?.is_frozen);
   const isMacOS = caps?.platform === "darwin" || caps?.cuda_supported === false;
 
+  const gpuReady = Boolean(caps?.funasr_installed || caps?.gpu_runtime_installed);
   const gpuInfo = caps
     ? isMacOS
       ? "macOS 平台请使用「通用无独显模式 (CPU ONNX)」或云端 ASR（Apple Silicon 原生高速运行）"
-      : caps.cuda_available
-        ? `检测到独立显卡：${caps.gpu_name}（CUDA 可用）`
-        : isFrozenDesktop && !caps.funasr_installed
-          ? "桌面安装包版已内置通用无独显模式 (CPU ONNX) 与云端 ASR；本地 CUDA 独显大模型需通过源码 Conda 环境运行"
-          : caps.nvidia_gpu_detected
-            ? `检测到 NVIDIA 显卡：${caps.hardware_gpu_name || "NVIDIA GPU"}（需先按安装向导补装 CUDA 与 FunASR 依赖）`
-            : "当前未检测到可用 CUDA 独显或未安装 GPU 依赖（通用无独显模式可直接运行）"
+      : caps.gpu_runtime_mode === "managed_runtime" && caps.cuda_available
+        ? `独立 GPU 模块已就绪：${caps.gpu_name || "NVIDIA GPU"}（CUDA 可用）`
+        : caps.cuda_available
+          ? `检测到独立显卡：${caps.gpu_name}（CUDA 可用）`
+          : isFrozenDesktop && !gpuReady
+            ? "桌面端尚未安装独立 GPU 运行模块，点击「独显一键安装向导」即可按需下载安装"
+            : caps.nvidia_gpu_detected
+              ? `检测到 NVIDIA 显卡：${caps.hardware_gpu_name || "NVIDIA GPU"}（需先按安装向导补装 CUDA 与 FunASR 依赖）`
+              : "当前未检测到可用 CUDA 独显或未安装 GPU 依赖（通用无独显模式可直接运行）"
     : "";
 
   const gpuModelsSummary = config?.gpu_models
@@ -99,7 +102,11 @@ export function HardwareAsrCard(props: HardwareAsrCardProps) {
 
   const handleModeClick = async (nextMode: RuntimeMode) => {
     try {
-      await onSwitchRuntimeMode(nextMode);
+      const switched = await onSwitchRuntimeMode(nextMode);
+      if (switched === false) {
+        setAsrFeedback("尚未安装独显模块，请先在安装向导中完成安装后再切换。");
+        return;
+      }
       setAsrFeedback(
         `已切换为：${
           nextMode === "gpu_large" ? "独立显卡大模型模式 (FunASR)" : "通用无独显模式 (sherpa-onnx)"
@@ -121,6 +128,11 @@ export function HardwareAsrCard(props: HardwareAsrCardProps) {
   };
 
   const handleSaveAsr = async () => {
+    if (asrProvider === "funasr" && !gpuReady) {
+      setAsrFeedback("尚未安装独显大模型运行环境，请先点击「独显一键安装向导」完成安装。");
+      onOpenGpuSetup?.();
+      return;
+    }
     setSavingAsr(true);
     try {
       await onSaveAsr({
@@ -174,10 +186,10 @@ export function HardwareAsrCard(props: HardwareAsrCardProps) {
             </Typography.Text>
             {!isMacOS && onOpenGpuSetup && (
               <Button size="small" icon={<RocketOutlined />} onClick={onOpenGpuSetup}>
-                {caps.funasr_installed ? "独显模型管理" : "独显一键安装向导"}
+                {gpuReady ? "独显模型管理" : "独显一键安装向导"}
               </Button>
             )}
-            {!isMacOS && caps.funasr_installed && onDownloadGpuModels && !config?.gpu_models?.all_ready && (
+            {!isMacOS && gpuReady && onDownloadGpuModels && !config?.gpu_models?.all_ready && (
               <Button
                 size="small"
                 type="primary"
@@ -260,7 +272,12 @@ export function HardwareAsrCard(props: HardwareAsrCardProps) {
               onChange={(val) => setAsrProvider(val as ASRProviderName)}
               options={[
                 { label: "通用无显卡 ONNX (sherpa-onnx SenseVoice)", value: "sherpa_onnx" },
-                { label: "独显大模型 (FunASR Paraformer-zh)", value: "funasr" },
+                {
+                  label: gpuReady
+                    ? "独显大模型 (FunASR Paraformer-zh)"
+                    : "独显大模型 (FunASR Paraformer-zh，需先安装)",
+                  value: "funasr",
+                },
                 { label: "云端 OpenAI 兼容 ASR", value: "openai" },
               ]}
             />

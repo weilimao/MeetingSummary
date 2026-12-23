@@ -8,6 +8,10 @@ server:
 storage:
   db_path: "data/meetings.db"
   export_dir: "data/exports"
+  audio_dir: "data/audio"
+  enable_turn_audio: false
+  audio_bitrate_preset: "standard_32k"
+  audio_retention_days: 0
 
 audio:
   target_sample_rate: 16000

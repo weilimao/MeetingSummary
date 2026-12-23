@@ -343,10 +343,16 @@ def create_meeting_router() -> APIRouter:
         if not deleted:
             raise HTTPException(status_code=404, detail="会议记录不存在")
         removed_archives = delete_meeting_archive(c.config.storage.export_dir, meeting_id)
+        removed_audio_files = (
+            c.turn_audio_store.delete_meeting_audio(meeting_id)
+            if getattr(c, "turn_audio_store", None) is not None
+            else 0
+        )
         return {
             "ok": True,
             "meeting_id": meeting_id,
             "deleted_archives": removed_archives,
+            "deleted_audio_files": removed_audio_files,
         }
 
     @router.get("")
@@ -399,6 +405,7 @@ def create_meeting_router() -> APIRouter:
                     "start_ms": t.start_ms,
                     "end_ms": t.end_ms,
                     "created_at": t.created_at,
+                    "has_audio": bool(getattr(t, "audio_rel_path", "")),
                 }
                 for t in turns
             ],

@@ -5,12 +5,19 @@ from __future__ import annotations
 import asyncio
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+import importlib.util
+import logging
 from pathlib import Path
 from typing import Coroutine, Optional
 
 from src.adapters.asr_funasr import FunASREngine
 from src.adapters.asr_openai import OpenAICompatibleASREngine
 from src.adapters.asr_sherpa import SherpaOnnxASREngine
+from src.adapters.gpu_worker_client import (
+    GpuWorkerManager,
+    RemoteCamPlusPlusEngine,
+    RemoteFunASREngine,
+)
 from src.adapters.speaker_campp import CamPlusPlusEmbeddingEngine
 from src.adapters.speaker_sherpa import SherpaOnnxEmbeddingEngine
 from src.adapters.sqlite_repo import SqliteStorageRepo
@@ -26,6 +33,7 @@ from src.core.speaker_manager import SpeakerManager
 from src.core.speaker_splitter import SpeakerChangeSplitter
 from src.core.speech_gate import SileroSpeechGate
 from src.core.summarizer import MeetingSummarizer, create_llm_provider
+from src.core.turn_audio_store import TurnAudioStore
 from src.core.vad_segmenter import DualChannelVadSegmenter
 from src.shared.config import AppConfig, load_config, save_config
 from src.shared.event_bus import EventBus
@@ -37,23 +45,42 @@ from src.shared.interfaces import (
     StorageRepo,
 )
 from src.shared.gpu_installer import GpuModelDownloadManager
+from src.shared.gpu_runtime_installer import GpuRuntimeInstaller, inspect_gpu_runtime
 from src.shared.model_manager import ModelDownloadManager
+from src.shared.paths import is_frozen
 
 
-def build_asr_engine(config: AppConfig) -> ASREngine:
+def _should_use_managed_gpu_worker() -> bool:
+    """Return True when FunASR should run inside the external managed GPU runtime."""
+    if not is_frozen() and importlib.util.find_spec("funasr") is not None:
+        return False
+    return inspect_gpu_runtime().installed
+
+
+def build_asr_engine(
+    config: AppConfig,
+    worker_manager: Optional[GpuWorkerManager] = None,
+) -> ASREngine:
     """Create configured ASR adapter."""
     if config.asr.provider == "openai":
         return OpenAICompatibleASREngine(config.asr)
     if config.asr.provider == "funasr":
+        if worker_manager is not None and _should_use_managed_gpu_worker():
+            return RemoteFunASREngine(config.asr, worker_manager)
         return FunASREngine(config.asr)
     return SherpaOnnxASREngine(config.asr)
 
 
-def build_embedding_engine(config: AppConfig) -> Optional[SpeakerEmbeddingEngine]:
+def build_embedding_engine(
+    config: AppConfig,
+    worker_manager: Optional[GpuWorkerManager] = None,
+) -> Optional[SpeakerEmbeddingEngine]:
     """Create configured speaker embedding engine."""
     if not config.speaker.enabled:
         return None
     if config.speaker.backend == "funasr":
+        if worker_manager is not None and _should_use_managed_gpu_worker():
+            return RemoteCamPlusPlusEngine(config.speaker, worker_manager)
         return CamPlusPlusEmbeddingEngine(config.speaker)
     return SherpaOnnxEmbeddingEngine(config.speaker)
 
@@ -110,6 +137,9 @@ class AppContainer:
     tmeet_bridge: TmeetBridge
     model_downloader: ModelDownloadManager
     gpu_model_downloader: GpuModelDownloadManager = field(default_factory=GpuModelDownloadManager)
+    gpu_runtime_installer: GpuRuntimeInstaller = field(default_factory=GpuRuntimeInstaller)
+    gpu_worker_manager: GpuWorkerManager = field(default_factory=GpuWorkerManager)
+    turn_audio_store: Optional[TurnAudioStore] = None
     _background_tasks: set[asyncio.Task] = field(default_factory=set, repr=False)
 
     @classmethod
@@ -142,8 +172,13 @@ class AppContainer:
         bus = event_bus or EventBus()
         src = audio_source or create_audio_source(cfg.audio)
         vad = DualChannelVadSegmenter(cfg.audio)
-        asr = asr_engine or build_asr_engine(cfg)
-        emb = embedding_engine if embedding_engine is not None else build_embedding_engine(cfg)
+        worker_mgr = GpuWorkerManager()
+        asr = asr_engine or build_asr_engine(cfg, worker_manager=worker_mgr)
+        emb = (
+            embedding_engine
+            if embedding_engine is not None
+            else build_embedding_engine(cfg, worker_manager=worker_mgr)
+        )
         gate = speech_gate if speech_gate is not None else build_speech_gate(cfg)
         spk_mgr = SpeakerManager(cfg.speaker, emb, storage, speech_gate=gate)
         splitter = build_speaker_splitter(cfg, emb, gate)
@@ -154,6 +189,24 @@ class AppContainer:
             default_detail_level=cfg.llm.summary_detail_level,
             incremental_config=IncrementalPromptConfig.from_llm_config(cfg.llm),
         )
+        turn_audio_store = TurnAudioStore(cfg.storage)
+        if cfg.storage.audio_retention_days > 0:
+            try:
+                cleaned = turn_audio_store.cleanup(older_than_days=cfg.storage.audio_retention_days)
+                clear_paths = getattr(storage, "clear_turn_audio_by_rel_paths", None)
+                if callable(clear_paths):
+                    clear_paths(list(cleaned.get("cleared_rel_paths", [])))
+                if cleaned.get("deleted_files"):
+                    logging.getLogger(__name__).info(
+                        "Auto-cleaned %s expired turn audio clips (%s bytes)",
+                        cleaned["deleted_files"],
+                        cleaned["freed_bytes"],
+                    )
+            except Exception:
+                logging.getLogger(__name__).warning(
+                    "Startup turn audio retention cleanup failed", exc_info=True
+                )
+
         pipeline = MeetingPipeline(
             config=cfg,
             audio_source=src,
@@ -165,6 +218,7 @@ class AppContainer:
             event_bus=bus,
             speech_gate=gate,
             speaker_splitter=splitter,
+            turn_audio_store=turn_audio_store,
         )
         mcp_service = MeetingMcpService(
             repo=storage,
@@ -204,6 +258,9 @@ class AppContainer:
             tmeet_bridge=TmeetBridge(),
             model_downloader=ModelDownloadManager(),
             gpu_model_downloader=GpuModelDownloadManager(),
+            gpu_runtime_installer=GpuRuntimeInstaller(),
+            gpu_worker_manager=worker_mgr,
+            turn_audio_store=turn_audio_store,
         )
 
     def apply_runtime_mode(self, mode: str) -> None:
@@ -220,6 +277,7 @@ class AppContainer:
             self.config.asr.device = "cpu"
             self.config.speaker.backend = "sherpa_onnx"
             self.config.speaker.device = "cpu"
+            self.gpu_worker_manager.stop()
         self.reload_runtime_providers()
 
     def reload_runtime_providers(self) -> None:
@@ -230,11 +288,11 @@ class AppContainer:
         self.summarizer.set_incremental_config(
             IncrementalPromptConfig.from_llm_config(self.config.llm)
         )
-        new_asr = build_asr_engine(self.config)
+        new_asr = build_asr_engine(self.config, worker_manager=self.gpu_worker_manager)
         self.asr_engine = new_asr
         self.pipeline.set_asr_engine(new_asr)
         self.quick_answer_listener.set_asr_engine(new_asr)
-        new_emb = build_embedding_engine(self.config)
+        new_emb = build_embedding_engine(self.config, worker_manager=self.gpu_worker_manager)
         self.embedding_engine = new_emb
         self.speaker_manager.set_embedding_engine(new_emb)
         new_gate = build_speech_gate(self.config)
@@ -276,10 +334,13 @@ class AppContainer:
                 pass
         if self.pipeline.active_session is not None:
             await self.pipeline.stop_meeting()
+        self.gpu_runtime_installer.cancel()
+        self.gpu_worker_manager.stop()
         self.repo.close()
 
     def rebuild_for_data_directory(self) -> "AppContainer":
         """Create a fresh AppContainer bound to the newly configured data root, keeping EventBus."""
+        self.gpu_worker_manager.stop()
         return AppContainer.create(
             config_path=self.config_path,
             event_bus=self.event_bus,

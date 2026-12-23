@@ -60,6 +60,19 @@
   line-height: 1.5;
 }
 
+.settings-audio-section {
+  margin-top: 4px;
+  padding-top: 14px;
+  border-top: 1px dashed var(--border-color);
+}
+
+.settings-switch-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 .voiceprint-empty {
   padding: 12px;
   border-radius: 8px;

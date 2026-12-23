@@ -203,11 +203,78 @@ describe("Summary Q&A follow-up mode", () => {
       { role: "assistant", content: "张工负责接口开发。" },
     ]);
 
+    // Verify toolbar is pinned outside the scrolling turns container
+    const answerBox = document.querySelector(".qa-answer-box") as HTMLDivElement;
+    const toolbar = document.querySelector(".qa-box-toolbar") as HTMLDivElement;
+    const turnsList = document.querySelector(".qa-turns-list") as HTMLDivElement;
+    expect(answerBox).not.toBeNull();
+    expect(toolbar).not.toBeNull();
+    expect(turnsList).not.toBeNull();
+    expect(toolbar.parentElement).toBe(answerBox);
+    expect(turnsList.parentElement).toBe(answerBox);
+    expect(turnsList.contains(toolbar)).toBe(false);
+
+    // Collapse & expand keeps toolbar and turns container intact
+    fireEvent.click(screen.getByText("收起"));
+    expect(document.querySelector(".qa-answer-box")).toBeNull();
+    fireEvent.click(screen.getByText("展开"));
+    expect(document.querySelector(".qa-box-toolbar")).not.toBeNull();
+    expect(document.querySelector(".qa-turns-list")).not.toBeNull();
+
     // Click 新对话 resets conversation context
     fireEvent.click(screen.getByText("新对话"));
     await waitFor(() => {
       expect(screen.queryByText("张工负责接口开发。")).not.toBeInTheDocument();
       expect(screen.queryByText("追问对话 · 2 轮")).not.toBeInTheDocument();
+    });
+  }, 20000);
+
+  it("scrolls .qa-turns-list instead of .qa-answer-box in follow-up and single modes", async () => {
+    render(<App />);
+
+    fireEvent.click(await screen.findByText("历史记录"));
+    fireEvent.click(await screen.findByText("总结详情"));
+    expect(await screen.findByText("我周四前完成接口联调。")).toBeInTheDocument();
+
+    // Single mode: new question resets .qa-turns-list scrollTop to 0
+    const singleInput = screen.getByPlaceholderText(
+      "向 AI 提问会议内容（例如：各角色的待办是什么？）",
+    ) as HTMLInputElement;
+    fireEvent.change(singleInput, { target: { value: "先看第一遍" } });
+    fireEvent.click(screen.getByText("提问"));
+    expect(await screen.findByText("张工负责接口开发。")).toBeInTheDocument();
+
+    const singleAnswerBox = document.querySelector(".qa-answer-box") as HTMLDivElement;
+    const singleTurnsList = document.querySelector(".qa-turns-list") as HTMLDivElement;
+    singleAnswerBox.scrollTop = 55;
+    singleTurnsList.scrollTop = 120;
+
+    fireEvent.change(singleInput, { target: { value: "再问一次" } });
+    fireEvent.click(screen.getByText("提问", { selector: "button span" }));
+    await waitFor(() => {
+      expect(qaRequests).toHaveLength(2);
+      expect(singleTurnsList.scrollTop).toBe(0);
+      expect(singleAnswerBox.scrollTop).toBe(55);
+    });
+
+    // Follow-up mode: adding a turn auto-scrolls .qa-turns-list to bottom while leaving .qa-answer-box untouched
+    fireEvent.click(screen.getByText("追问模式"));
+    const followupInput = screen.getByPlaceholderText(
+      "结合上一轮上下文继续追问（例如：那其中谁的优先级最高？）",
+    ) as HTMLInputElement;
+    const turnsList = document.querySelector(".qa-turns-list") as HTMLDivElement;
+    const answerBox = document.querySelector(".qa-answer-box") as HTMLDivElement;
+    Object.defineProperty(turnsList, "scrollHeight", { configurable: true, value: 800 });
+    Object.defineProperty(turnsList, "clientHeight", { configurable: true, value: 200 });
+    turnsList.scrollTop = 0;
+    answerBox.scrollTop = 0;
+
+    fireEvent.change(followupInput, { target: { value: "继续追问时间" } });
+    fireEvent.click(screen.getByText("追问", { selector: "button span" }));
+    await waitFor(() => {
+      expect(qaRequests).toHaveLength(3);
+      expect(turnsList.scrollTop).toBe(800);
+      expect(answerBox.scrollTop).toBe(0);
     });
   }, 20000);
 });

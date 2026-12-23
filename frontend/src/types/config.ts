@@ -6,6 +6,8 @@ export type LLMProviderName = "openai" | "anthropic";
 
 export type ASRProviderName = "sherpa_onnx" | "funasr" | "openai";
 
+export type GpuRuntimeMode = "in_process" | "managed_runtime" | "none";
+
 export interface HardwareCapabilities {
   platform?: string;
   cuda_supported?: boolean;
@@ -18,7 +20,43 @@ export interface HardwareCapabilities {
   nvidia_gpu_detected?: boolean;
   hardware_gpu_name?: string | null;
   gpu_large_ready: boolean;
+  gpu_runtime_mode?: GpuRuntimeMode;
+  gpu_runtime_installed?: boolean;
+  gpu_runtime_dir?: string;
   is_frozen?: boolean;
+}
+
+export interface GpuRuntimeStatus {
+  installed: boolean;
+  runtime_dir: string;
+  default_runtime_dir: string;
+  is_custom_dir: boolean;
+  python_exe: string;
+  modelscope_cache_dir: string;
+  torch_installed: boolean;
+  funasr_installed: boolean;
+  modelscope_installed: boolean;
+  cuda_available: boolean;
+  kernel_ok: boolean;
+  gpu_name: string | null;
+  torch_version: string;
+  cuda_version: string;
+  compute_capability: string;
+  python_version: string;
+  worker_version: string;
+  mirror: string;
+  installed_at: string;
+  warning_message: string;
+  installing: boolean;
+  last_error: string | null;
+  stage_message: string;
+  free_bytes: number | null;
+  min_required_bytes: number;
+  path_warnings: string[] | null;
+  progress?: DownloadProgressInfo | null;
+  log_tail?: string[];
+  worker_running?: boolean;
+  cuda_supported?: boolean;
 }
 
 export type DownloadPhase =
@@ -159,6 +197,38 @@ export interface StorageLocationUpdateResult {
   copied_files: number;
   copied_bytes: number;
   source_dir: string;
+}
+
+export type AudioBitratePreset = "standard_32k" | "compact_24k";
+
+export interface TurnAudioBitratePresetOption {
+  code: AudioBitratePreset;
+  label: string;
+  bitrate_kbps: number;
+}
+
+export interface TurnAudioStorageStats {
+  audio_dir: string;
+  file_count: number;
+  meeting_count: number;
+  total_bytes: number;
+}
+
+export interface TurnAudioStoragePayload {
+  ok?: boolean;
+  enable_turn_audio: boolean;
+  audio_bitrate_preset: AudioBitratePreset;
+  audio_retention_days: number;
+  presets: TurnAudioBitratePresetOption[];
+  stats: TurnAudioStorageStats;
+}
+
+export interface TurnAudioCleanupResult {
+  ok: boolean;
+  deleted_files: number;
+  freed_bytes: number;
+  skipped_active_meeting: boolean;
+  stats: TurnAudioStorageStats;
 }
 
 export interface AppConfigPayload {

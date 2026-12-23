@@ -32,9 +32,16 @@ class McpConfig(BaseModel):
     auth_token: str = ""
 
 
+AudioBitratePreset = Literal["standard_32k", "compact_24k"]
+
+
 class StorageConfig(BaseModel):
     db_path: str = "data/meetings.db"
     export_dir: str = "data/exports"
+    audio_dir: str = "data/audio"
+    enable_turn_audio: bool = False
+    audio_bitrate_preset: AudioBitratePreset = "standard_32k"
+    audio_retention_days: int = Field(default=0, ge=0, le=3650)
 
 
 class AudioConfig(BaseModel):
@@ -159,6 +166,7 @@ def normalize_config_paths(cfg: AppConfig, data_root: Optional[Path] = None) -> 
     root = data_root if data_root is not None else get_data_root()
     cfg.storage.db_path = str(resolve_data_path(cfg.storage.db_path, root))
     cfg.storage.export_dir = str(resolve_data_path(cfg.storage.export_dir, root))
+    cfg.storage.audio_dir = str(resolve_data_path(cfg.storage.audio_dir, root))
     cfg.asr.sherpa_model_dir = str(resolve_data_path(cfg.asr.sherpa_model_dir, root))
     cfg.asr.silero_vad_model = str(resolve_data_path(cfg.asr.silero_vad_model, root))
     cfg.speaker.sherpa_speaker_model = str(resolve_data_path(cfg.speaker.sherpa_speaker_model, root))
@@ -203,7 +211,7 @@ def save_config(cfg: AppConfig, config_path: Optional[str | Path] = None) -> Pat
         root = get_data_root()
         storage = payload.get("storage")
         if isinstance(storage, dict):
-            for key in ("db_path", "export_dir"):
+            for key in ("db_path", "export_dir", "audio_dir"):
                 if storage.get(key):
                     storage[key] = to_portable_data_path(storage[key], root)
         asr = payload.get("asr")

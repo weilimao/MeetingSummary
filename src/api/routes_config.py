@@ -32,6 +32,11 @@ from src.shared.gpu_installer import (
     inspect_gpu_models,
     probe_nvidia_hardware,
 )
+from src.shared.gpu_runtime_installer import (
+    inspect_gpu_runtime,
+    resolve_active_gpu_cache_dir as _resolve_active_gpu_cache_dir,
+    run_managed_precache,
+)
 from src.shared.languages import get_language_preset, list_language_presets
 from src.shared.model_manager import inspect_local_models
 from src.shared.paths import (
@@ -214,6 +219,16 @@ def _probe_capabilities() -> dict:
         except Exception:
             cuda_available = False
     hw_detected, hw_name = probe_nvidia_hardware() if sys.platform != "darwin" else (False, None)
+    managed = inspect_gpu_runtime() if sys.platform != "darwin" else None
+    in_process_ready = (not is_frozen()) and has_funasr and has_torch and cuda_available
+    managed_installed = bool(managed and managed.installed)
+    runtime_mode = "in_process" if (not is_frozen() and has_funasr) else ("managed_runtime" if managed_installed else "none")
+    if runtime_mode == "managed_runtime" and managed is not None:
+        has_funasr = True
+        has_modelscope = has_modelscope or managed.modelscope_installed
+        has_torch = has_torch or managed.torch_installed
+        cuda_available = managed.cuda_available
+        gpu_name = gpu_name or managed.gpu_name
     if cuda_available and not hw_detected:
         hw_detected = True
         hw_name = hw_name or gpu_name
@@ -228,7 +243,10 @@ def _probe_capabilities() -> dict:
         "gpu_name": gpu_name,
         "nvidia_gpu_detected": hw_detected,
         "hardware_gpu_name": hw_name,
-        "gpu_large_ready": has_funasr and has_torch and cuda_available,
+        "gpu_large_ready": in_process_ready or (managed_installed and bool(managed and managed.cuda_available)),
+        "gpu_runtime_mode": runtime_mode,
+        "gpu_runtime_installed": managed_installed,
+        "gpu_runtime_dir": managed.runtime_dir if managed is not None else "",
         "is_frozen": is_frozen(),
     }
 
@@ -249,6 +267,7 @@ def _get_local_models_payload(c: AppContainer) -> dict:
 
 def _get_gpu_models_payload(c: AppContainer) -> dict:
     status = inspect_gpu_models(
+        cache_dir=_resolve_active_gpu_cache_dir(),
         asr_model=c.config.asr.funasr_model,
         punc_model=c.config.asr.funasr_punc_model,
         speaker_model=c.config.speaker.campp_model,
@@ -504,6 +523,18 @@ def create_config_router() -> APIRouter:
     @router.put("/asr")
     async def update_asr_config(body: UpdateASRConfigRequest, request: Request) -> dict:
         c = _get_container(request)
+        if body.provider == "funasr":
+            if sys.platform == "darwin":
+                raise HTTPException(
+                    status_code=400,
+                    detail="macOS 平台不支持 FunASR CUDA 独显引擎，请使用 sherpa_onnx 或云端 ASR。",
+                )
+            caps = _probe_capabilities()
+            if not caps.get("funasr_installed"):
+                raise HTTPException(
+                    status_code=400,
+                    detail="尚未安装独显大模型运行环境 (FunASR / PyTorch CUDA)，请先在「独显一键安装向导」中完成安装。",
+                )
         if body.provider is not None:
             c.config.asr.provider = body.provider
         if body.device is not None:
@@ -852,11 +883,16 @@ def create_config_router() -> APIRouter:
                 "message": c.gpu_model_downloader.stage_message or "独显大模型正在下载中，请稍候。",
                 "progress": c.gpu_model_downloader.get_progress(),
             }
+        use_managed = caps.get("gpu_runtime_mode") == "managed_runtime"
+        cache_dir = _resolve_active_gpu_cache_dir() if use_managed else None
+        loader_fn = run_managed_precache if use_managed else None
         background_tasks.add_task(
             c.gpu_model_downloader.download_models,
             c.config.asr.funasr_model,
             c.config.asr.funasr_punc_model,
             c.config.speaker.campp_model,
+            cache_dir,
+            loader_fn,
         )
         return {
             "started": True,
@@ -900,6 +936,8 @@ def create_config_router() -> APIRouter:
             raise HTTPException(status_code=409, detail="请先结束语音提问录音，再切换数据存储位置。")
         if c.model_downloader.downloading or c.gpu_model_downloader.downloading:
             raise HTTPException(status_code=409, detail="模型正在后台下载中，请等待下载完成后再切换数据存储位置。")
+        if c.gpu_runtime_installer.installing:
+            raise HTTPException(status_code=409, detail="独显运行模块正在安装中，请等待安装完成后再切换数据存储位置。")
 
         source_dir = get_data_root().resolve()
         default_dir = get_default_data_root().resolve()

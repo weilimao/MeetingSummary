@@ -16,6 +16,7 @@ from src.core.speaker_manager import SpeakerManager
 from src.core.speaker_splitter import SpeakerChangeSplitter
 from src.core.speech_gate import SileroSpeechGate, is_meaningful_transcript
 from src.core.summarizer import MeetingSummarizer
+from src.core.turn_audio_store import TurnAudioStore
 from src.core.vad_segmenter import DualChannelVadSegmenter
 from src.shared.config import AppConfig
 from src.shared.event_bus import EventBus
@@ -48,6 +49,7 @@ class MeetingPipeline:
         event_bus: EventBus,
         speech_gate: Optional[SileroSpeechGate] = None,
         speaker_splitter: Optional[SpeakerChangeSplitter] = None,
+        turn_audio_store: Optional[TurnAudioStore] = None,
     ) -> None:
         self._config = config
         self._audio_source = audio_source
@@ -59,6 +61,7 @@ class MeetingPipeline:
         self._event_bus = event_bus
         self._speech_gate = speech_gate
         self._speaker_splitter = speaker_splitter
+        self._turn_audio_store = turn_audio_store
 
         self._lock = threading.Lock()
         self._active_session: Optional[MeetingSession] = None
@@ -271,8 +274,25 @@ class MeetingPipeline:
                 continue
 
             speaker = self._speaker_manager.identify(sub_seg)
+            turn_id = f"turn_{uuid.uuid4().hex[:10]}"
+            audio_rel_path = ""
+            if self._turn_audio_store is not None and self._turn_audio_store.enabled:
+                try:
+                    audio_rel_path = self._turn_audio_store.save_turn_audio(
+                        meeting_id=meeting_id,
+                        turn_id=turn_id,
+                        samples=sub_seg.samples,
+                        sample_rate=sub_seg.sample_rate,
+                    )
+                except Exception:
+                    logger.warning(
+                        "Failed to persist turn audio for %s/%s; keeping transcript text.",
+                        meeting_id,
+                        turn_id,
+                        exc_info=True,
+                    )
             turn = TranscriptTurn(
-                turn_id=f"turn_{uuid.uuid4().hex[:10]}",
+                turn_id=turn_id,
                 meeting_id=meeting_id,
                 channel=sub_seg.channel,
                 speaker_id=speaker.speaker_id,
@@ -281,6 +301,7 @@ class MeetingPipeline:
                 text=text,
                 start_ms=sub_seg.start_ms,
                 end_ms=sub_seg.end_ms,
+                audio_rel_path=audio_rel_path,
             )
             self._repo.save_turn(turn)
             self._turns_since_last_summary += 1
@@ -296,6 +317,7 @@ class MeetingPipeline:
                     "text": turn.text,
                     "start_ms": turn.start_ms,
                     "end_ms": turn.end_ms,
+                    "has_audio": bool(turn.audio_rel_path),
                 },
             )
             emitted_turns.append(turn)

@@ -59,6 +59,7 @@ class SqliteStorageRepo:
                     end_ms INTEGER NOT NULL,
                     confidence REAL NOT NULL DEFAULT 1.0,
                     created_at TEXT NOT NULL,
+                    audio_rel_path TEXT NOT NULL DEFAULT '',
                     FOREIGN KEY (meeting_id) REFERENCES meetings(meeting_id) ON DELETE CASCADE
                 );
 
@@ -90,7 +91,20 @@ class SqliteStorageRepo:
                 """
             )
             self._ensure_summary_cursor_column(self._conn)
+            self._ensure_turn_audio_column(self._conn)
             self._conn.commit()
+
+    @staticmethod
+    def _ensure_turn_audio_column(conn: sqlite3.Connection) -> None:
+        """Add audio_rel_path column to legacy databases without losing existing transcript turns."""
+        cols = {
+            str(row["name"])
+            for row in conn.execute("PRAGMA table_info(transcript_turns)").fetchall()
+        }
+        if "audio_rel_path" not in cols:
+            conn.execute(
+                "ALTER TABLE transcript_turns ADD COLUMN audio_rel_path TEXT NOT NULL DEFAULT ''"
+            )
 
     @staticmethod
     def _ensure_summary_cursor_column(conn: sqlite3.Connection) -> None:
@@ -259,9 +273,10 @@ class SqliteStorageRepo:
                 """
                 INSERT INTO transcript_turns (
                     turn_id, meeting_id, channel, speaker_id, speaker_name,
-                    speaker_role, text, start_ms, end_ms, confidence, created_at
+                    speaker_role, text, start_ms, end_ms, confidence, created_at,
+                    audio_rel_path
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     turn.turn_id,
@@ -275,6 +290,7 @@ class SqliteStorageRepo:
                     turn.end_ms,
                     turn.confidence,
                     turn.created_at,
+                    turn.audio_rel_path,
                 ),
             )
             conn.commit()
@@ -287,6 +303,54 @@ class SqliteStorageRepo:
                 (meeting_id,),
             ).fetchall()
             return [self._row_to_turn(r) for r in rows]
+
+    def get_turn_audio_path(self, meeting_id: str, turn_id: str) -> Optional[str]:
+        """Return stored relative audio path for a turn, or None when turn does not exist."""
+        with self._lock:
+            conn = self._require_conn()
+            row = conn.execute(
+                "SELECT audio_rel_path FROM transcript_turns WHERE meeting_id = ? AND turn_id = ?",
+                (meeting_id, turn_id),
+            ).fetchone()
+            if row is None:
+                return None
+            return str(row["audio_rel_path"] or "")
+
+    def clear_turn_audio_by_rel_paths(self, rel_paths: list[str]) -> int:
+        """Clear audio_rel_path references for removed clip files while keeping transcript rows."""
+        cleaned = [p for p in rel_paths if p]
+        if not cleaned:
+            return 0
+        total = 0
+        with self._lock:
+            conn = self._require_conn()
+            for idx in range(0, len(cleaned), 400):
+                batch = cleaned[idx : idx + 400]
+                placeholders = ",".join("?" for _ in batch)
+                cur = conn.execute(
+                    f"UPDATE transcript_turns SET audio_rel_path = '' WHERE audio_rel_path IN ({placeholders})",
+                    tuple(batch),
+                )
+                total += int(cur.rowcount)
+            conn.commit()
+        return total
+
+    def clear_all_turn_audio_paths(self, exclude_meeting_id: Optional[str] = None) -> int:
+        """Clear all audio_rel_path references, optionally preserving an actively recording meeting."""
+        with self._lock:
+            conn = self._require_conn()
+            if exclude_meeting_id:
+                cur = conn.execute(
+                    "UPDATE transcript_turns SET audio_rel_path = '' "
+                    "WHERE audio_rel_path != '' AND meeting_id != ?",
+                    (exclude_meeting_id,),
+                )
+            else:
+                cur = conn.execute(
+                    "UPDATE transcript_turns SET audio_rel_path = '' WHERE audio_rel_path != ''"
+                )
+            conn.commit()
+            return int(cur.rowcount)
 
     def update_turns_speaker(
         self,
@@ -516,4 +580,5 @@ class SqliteStorageRepo:
             end_ms=int(row["end_ms"]),
             confidence=float(row["confidence"]),
             created_at=str(row["created_at"]),
+            audio_rel_path=str(row["audio_rel_path"] or "") if "audio_rel_path" in row.keys() else "",
         )

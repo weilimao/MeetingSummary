@@ -84,6 +84,7 @@ class TranscriptTurn:
     end_ms: int
     confidence: float = 1.0
     created_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+    audio_rel_path: str = ""
 
     def format_for_llm(self) -> str:
         """Render turn as structured dialogue line for LLM summarization."""

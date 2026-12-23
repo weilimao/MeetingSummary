@@ -26,10 +26,12 @@ import {
 import { useAppSettings } from "./hooks/useAppSettings";
 import { useAppUpdater } from "./hooks/useAppUpdater";
 import { useFloatingMode } from "./hooks/useFloatingMode";
+import { useGpuRuntime } from "./hooks/useGpuRuntime";
 import { useMeetingWorkspace } from "./hooks/useMeetingWorkspace";
 import { useMergedAndVoiceQa } from "./hooks/useMergedAndVoiceQa";
 import { useQuickAnswer } from "./hooks/useQuickAnswer";
 import { useSystemTheme } from "./hooks/useSystemTheme";
+import { useTurnAudioStorage } from "./hooks/useTurnAudioStorage";
 import { useViewport } from "./hooks/useViewport";
 import type {
   DetailLevel,
@@ -49,7 +51,13 @@ function WorkbenchContent({
   const { message } = AntdApp.useApp();
   const { isDesktopSplit, isCompact } = useViewport();
   const settings = useAppSettings();
+  const gpuRuntime = useGpuRuntime({
+    onRuntimeChanged: async () => {
+      await settings.refreshConfigAndLists();
+    },
+  });
   const ws = useMeetingWorkspace({ onAudioChannelsSync: settings.syncAudioChannels });
+  const turnAudio = useTurnAudioStorage();
   const mergedQa = useMergedAndVoiceQa();
   const floatingMode = useFloatingMode(desktopBridge);
   const updater = useAppUpdater(updateBridge, {
@@ -70,6 +78,13 @@ function WorkbenchContent({
   const [renamingSaved, setRenamingSaved] = useState(false);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [gpuSetupOpen, setGpuSetupOpen] = useState(false);
+
+  const openGpuSetupWizard = () => {
+    setGpuSetupOpen(true);
+    if (settings.config?.capabilities?.platform !== "darwin") {
+      gpuRuntime.refreshStatus().catch(() => {});
+    }
+  };
   const [singleQaSourceKind, setSingleQaSourceKind] = useState<SingleQaSourceKind>("turns");
   const [micSwitching, setMicSwitching] = useState(false);
   const [loopbackSwitching, setLoopbackSwitching] = useState(false);
@@ -152,10 +167,15 @@ function WorkbenchContent({
     }
   };
 
-  const handleSwitchMode = async (mode: "light_cpu" | "gpu_large") => {
-    if (mode === "gpu_large" && settings.config && !settings.config.capabilities.funasr_installed) {
-      setGpuSetupOpen(true);
-      return;
+  const handleSwitchMode = async (mode: "light_cpu" | "gpu_large"): Promise<boolean> => {
+    const gpuReady = Boolean(
+      settings.config?.capabilities.funasr_installed ||
+        settings.config?.capabilities.gpu_runtime_installed ||
+        gpuRuntime.status?.installed,
+    );
+    if (mode === "gpu_large" && settings.config && !gpuReady) {
+      openGpuSetupWizard();
+      return false;
     }
     try {
       await settings.switchRuntimeMode(mode);
@@ -164,14 +184,16 @@ function WorkbenchContent({
           mode === "gpu_large" ? "独立显卡大模型模式 (FunASR)" : "通用无独显模式 (sherpa-onnx)"
         }`,
       );
+      return true;
     } catch (err) {
       const msg = (err as Error).message;
       if (mode === "gpu_large") {
-        setGpuSetupOpen(true);
+        openGpuSetupWizard();
         message.warning(msg);
       } else {
         message.error(msg);
       }
+      return false;
     }
   };
 
@@ -314,11 +336,27 @@ function WorkbenchContent({
     setEditingSavedBanner(null);
   };
 
+  const handleToggleTurnAudio = async (enabled: boolean) => {
+    try {
+      await turnAudio.update({ enable_turn_audio: enabled });
+      message.success(
+        enabled
+          ? "已开启逐字稿原声录音存储（仅对开启后的新发言生效）"
+          : "已关闭逐字稿原声录音存储（新发言仅保存文字）",
+      );
+    } catch (err) {
+      message.error(`切换录音存储失败：${(err as Error).message}`);
+    }
+  };
+
   const transcriptView = (
     <TranscriptPanel
       turns={ws.turns}
       speakers={ws.speakers}
       onSelectSpeaker={setEditingSpeaker}
+      enableTurnAudio={turnAudio.enabled}
+      turnAudioSwitching={turnAudio.saving}
+      onToggleTurnAudio={handleToggleTurnAudio}
     />
   );
 
@@ -474,7 +512,7 @@ function WorkbenchContent({
         onDownloadGpuModels={() =>
           settings.triggerGpuModelDownload().catch((e) => message.error((e as Error).message))
         }
-        onOpenGpuSetup={() => setGpuSetupOpen(true)}
+        onOpenGpuSetup={openGpuSetupWizard}
         audioDevices={ws.audioDevices}
         meters={ws.meters}
         enableMic={enableMic}
@@ -675,13 +713,15 @@ function WorkbenchContent({
             onUpdatePowerThreads={settings.updatePowerThreads}
             onDownloadModels={settings.triggerModelDownload}
             onDownloadGpuModels={settings.triggerGpuModelDownload}
-            onOpenGpuSetup={() => setGpuSetupOpen(true)}
+            onOpenGpuSetup={openGpuSetupWizard}
             onSaveAsr={settings.saveAsrConfig}
             onUpdateSpeakerSettings={settings.updateSpeakerSettings}
             onEnrollVoiceprint={settings.enrollVoiceprint}
             onImportVoiceprint={settings.importVoiceprint}
             onDeleteVoiceprint={settings.deleteVoiceprint}
             onUpdateStorageLocation={settings.updateStorageLocation}
+            turnAudioStorage={turnAudio}
+            onNotifySuccess={(m) => message.success(m)}
             audioDevicesInfo={settings.audioDevicesInfo}
             audioDevicesLoading={settings.audioDevicesLoading}
             liveAudioDevices={ws.audioDevices}
@@ -690,6 +730,7 @@ function WorkbenchContent({
             onStorageChanged={async (res) => {
               ws.closeCurrentMeeting({ preserveQa: false });
               await ws.refreshHistoryList();
+              await turnAudio.refresh();
               message.success(
                 res.migrated_existing
                   ? `已切换数据目录至 ${res.data_dir}（迁移 ${res.copied_files} 个文件）`
@@ -752,6 +793,7 @@ function WorkbenchContent({
         gpuModelDownloading={settings.gpuModelDownloading}
         gpuModelsStatusNote={settings.gpuModelsStatusNote}
         gpuModelProgress={settings.gpuModelProgress}
+        gpuRuntime={gpuRuntime}
         onClose={() => setGpuSetupOpen(false)}
         onRefreshStatus={async () => {
           await settings.refreshConfigAndLists();

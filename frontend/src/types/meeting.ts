@@ -39,6 +39,7 @@ export interface TranscriptTurn {
   start_ms: number;
   end_ms: number;
   created_at?: string;
+  has_audio?: boolean;
 }
 
 export interface SpeakerProfile {

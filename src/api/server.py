@@ -14,7 +14,9 @@ from fastapi.staticfiles import StaticFiles
 
 from src.api.container import AppContainer
 from src.adapters.github_release import GitHubReleaseSource
+from src.api.routes_audio import create_audio_router
 from src.api.routes_config import create_config_router
+from src.api.routes_gpu_runtime import create_gpu_runtime_router
 from src.api.routes_import import create_import_router
 from src.api.routes_mcp import create_mcp_router
 from src.api.routes_meeting import create_meeting_router
@@ -76,7 +78,9 @@ def create_app(
     app.include_router(create_quick_answer_router())
     app.include_router(create_import_router())
     app.include_router(create_meeting_router())
+    app.include_router(create_audio_router())
     app.include_router(create_config_router())
+    app.include_router(create_gpu_runtime_router())
     app.include_router(create_system_router())
     app.include_router(create_mcp_router(app_container.config.mcp.endpoint_path))
     app.include_router(create_ws_router())

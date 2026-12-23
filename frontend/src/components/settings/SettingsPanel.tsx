@@ -10,6 +10,7 @@ import type {
   StorageLocationUpdateResult,
   VoiceprintEnrollResult,
 } from "../../types/config";
+import type { TurnAudioStorageController } from "../../hooks/useTurnAudioStorage";
 import type { AudioDevicesInfo, DetailLevel } from "../../types/meeting";
 import { AudioDeviceCard } from "./AudioDeviceCard";
 import { HardwareAsrCard } from "./HardwareAsrCard";
@@ -48,7 +49,7 @@ interface SettingsPanelProps {
     api_key: string;
   }) => Promise<{ ok: boolean; provider: string; models: string[]; count: number }>;
   onRevealLlmKey: (profileName: string) => Promise<{ profile_name: string; api_key: string }>;
-  onSwitchRuntimeMode: (mode: RuntimeMode) => Promise<void>;
+  onSwitchRuntimeMode: (mode: RuntimeMode) => Promise<boolean | void>;
   onUpdatePowerThreads: (threads: number) => Promise<void>;
   onDownloadModels: () => Promise<void>;
   onDownloadGpuModels?: () => Promise<void>;
@@ -83,6 +84,8 @@ interface SettingsPanelProps {
     reset_to_default?: boolean;
   }) => Promise<StorageLocationUpdateResult>;
   onStorageChanged?: (res: StorageLocationUpdateResult) => Promise<void> | void;
+  turnAudioStorage?: TurnAudioStorageController;
+  onNotifySuccess?: (msg: string) => void;
   audioDevicesInfo?: AudioDevicesListResponse | null;
   audioDevicesLoading?: boolean;
   liveAudioDevices?: AudioDevicesInfo;
@@ -149,6 +152,8 @@ export function SettingsPanel(props: SettingsPanelProps) {
                 config={props.config}
                 onUpdateStorageLocation={props.onUpdateStorageLocation}
                 onStorageChanged={props.onStorageChanged}
+                turnAudioStorage={props.turnAudioStorage}
+                onNotifySuccess={props.onNotifySuccess}
               />
             )}
           </div>

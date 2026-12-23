@@ -21,9 +21,30 @@ import {
 } from "antd";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { configApi } from "../../api/configApi";
-import type { AppConfigPayload, DownloadProgressInfo } from "../../types/config";
+import type {
+  AppConfigPayload,
+  DownloadProgressInfo,
+  GpuRuntimeStatus,
+} from "../../types/config";
 import { copyText } from "../../utils/clipboard";
+import { GpuManagedRuntimePanel } from "./GpuManagedRuntimePanel";
 import { ModelDownloadProgress } from "./ModelDownloadProgress";
+
+export interface GpuRuntimeController {
+  status: GpuRuntimeStatus | null;
+  installing: boolean;
+  progress: DownloadProgressInfo | null;
+  busy: boolean;
+  refreshStatus: () => Promise<GpuRuntimeStatus>;
+  updateLocation: (payload: { runtime_dir: string; reset_to_default?: boolean }) => Promise<unknown>;
+  startInstall: (payload: {
+    mirror: "cn" | "official";
+    download_models: boolean;
+    runtime_dir?: string;
+  }) => Promise<unknown>;
+  cancelInstall: () => Promise<unknown>;
+  uninstall: () => Promise<unknown>;
+}
 
 interface GpuSetupModalProps {
   open: boolean;
@@ -31,6 +52,7 @@ interface GpuSetupModalProps {
   gpuModelDownloading: boolean;
   gpuModelsStatusNote: string;
   gpuModelProgress?: DownloadProgressInfo | null;
+  gpuRuntime?: GpuRuntimeController;
   onClose: () => void;
   onRefreshStatus: () => Promise<void>;
   onDownloadGpuModels: () => Promise<void>;
@@ -45,6 +67,7 @@ export function GpuSetupModal({
   gpuModelDownloading,
   gpuModelsStatusNote,
   gpuModelProgress = null,
+  gpuRuntime,
   onClose,
   onRefreshStatus,
   onDownloadGpuModels,
@@ -70,8 +93,16 @@ export function GpuSetupModal({
   const gpuModels = config?.gpu_models;
   const setupInfo = config?.gpu_setup;
   const isFrozenDesktop = Boolean(caps?.is_frozen);
-  const funasrInstalled = Boolean(caps?.funasr_installed);
-  const cudaReady = Boolean(caps?.torch_installed && caps?.cuda_available);
+  const isManagedMode =
+    isFrozenDesktop ||
+    caps?.gpu_runtime_mode === "managed_runtime" ||
+    Boolean(gpuRuntime?.status?.installed);
+  const funasrInstalled = Boolean(
+    caps?.funasr_installed || caps?.gpu_runtime_installed || gpuRuntime?.status?.installed,
+  );
+  const cudaReady = Boolean(
+    (caps?.torch_installed && caps?.cuda_available) || gpuRuntime?.status?.cuda_available,
+  );
   const depsReady = funasrInstalled && cudaReady;
   const modelsReady = Boolean(gpuModels?.all_ready);
 
@@ -123,6 +154,7 @@ export function GpuSetupModal({
     setChecking(true);
     try {
       await onRefreshStatus();
+      await gpuRuntime?.refreshStatus();
       onNotifySuccess?.("已刷新本机独显与大模型状态");
     } catch (err) {
       onNotifyError?.(`刷新检测失败：${(err as Error).message}`);
@@ -190,7 +222,7 @@ export function GpuSetupModal({
               : funasrInstalled
                 ? "运行环境已就绪：点击下方按钮即可直接下载独显大模型权重"
                 : isFrozenDesktop
-                  ? "桌面安装包说明：当前发行版默认提供 CPU 离线模型与云端 ASR"
+                  ? "桌面端按需安装：点击下方按钮即可下载安装独立 GPU 运行模块"
                   : "安装教程：按下方 3 步操作即可启用独显大模型模式"
           }
           description={
@@ -200,7 +232,7 @@ export function GpuSetupModal({
               </span>
             ) : isFrozenDesktop ? (
               <span>
-                独立显卡大模型模式依赖约 2.5GB 的 PyTorch CUDA 与 FunASR 本地 Python 环境，无法直接写入已打包的桌面应用目录；请在主界面的「通用无独显模式 (CPU)」下载离线 ONNX 模型，或使用源码 Conda 环境运行 <code>install_gpu.bat</code>。
+                独立模块将安装在独立可写目录（免 Conda、免管理员权限，升级主程序不会丢失）；首次安装约需下载 2.5~4 GB，建议预留 8 GB 可用磁盘空间。
               </span>
             ) : (
               <span>
@@ -270,7 +302,24 @@ export function GpuSetupModal({
           ]}
         />
 
-        {!depsReady && !isFrozenDesktop && (
+        {isManagedMode && gpuRuntime && (
+          <GpuManagedRuntimePanel
+            status={gpuRuntime.status}
+            installing={gpuRuntime.installing}
+            progress={gpuRuntime.progress}
+            busy={gpuRuntime.busy}
+            mirror={mirror}
+            onChangeMirror={setMirror}
+            onUpdateLocation={gpuRuntime.updateLocation}
+            onInstall={gpuRuntime.startInstall}
+            onCancel={gpuRuntime.cancelInstall}
+            onUninstall={gpuRuntime.uninstall}
+            onNotifySuccess={onNotifySuccess}
+            onNotifyError={onNotifyError}
+          />
+        )}
+
+        {!depsReady && !isManagedMode && (
           <div className="gpu-wizard-box">
             <div className="gpu-wizard-header">
               <strong>小白傻瓜式 3 步安装（无需敲命令）</strong>

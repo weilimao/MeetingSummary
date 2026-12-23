@@ -283,7 +283,7 @@ export function SummaryQaPanel(props: SummaryQaPanelProps) {
       )}
 
       {!qaCollapsed && visibleTurns.length > 0 && (
-        <div className="qa-answer-box" ref={qaBoxRef}>
+        <div className="qa-answer-box">
           <div className="qa-box-toolbar">
             <Space size={6} wrap>
               <Tag color={qaMode === "followup" ? "purple" : "blue"} style={{ marginInlineEnd: 0 }}>
@@ -312,7 +312,7 @@ export function SummaryQaPanel(props: SummaryQaPanelProps) {
             </Space>
           </div>
 
-          <div className="qa-turns-list">
+          <div className="qa-turns-list" ref={qaBoxRef}>
             {visibleTurns.map((turn, index) => (
               <div key={turn.id} className="qa-turn-item">
                 {turn.question && (
